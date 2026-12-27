@@ -406,10 +406,41 @@ static A2*const keep2[]={&ps,&Ts,&Tg1,&Tg2,&Tg3,&swe};
 #define KX A3*X[]={u,v,th,qv,qc,qr,qs,smo?sk:0};static float o[L][NY][NX];
 static void keepsave(const char*fn){FILE*f=fopen(fn,"wb");if(!f)return;KX for(int q=0;q<6;q++)fwrite(*keep2[q],sizeof(A2),1,f);
   for(int q=0;q<8;q++){if(X[q]){PAR for(int k=0;k<L;k++)for(int j=0;j<NY;j++)for(int i=0;i<NX;i++)o[k][j][i]=((float(*)[L][NX])X[q])[j][k][i];}else memset(o,0,sizeof o);fwrite(o,sizeof o,1,f);}fclose(f);}
-static int keepload(const char*fn){FILE*f=fopen(fn,"rb");if(!f)return 0;static A2 w;KX int ok=fread(w,sizeof w,1,f)==1; /* first the weight of the kept state: 1 inside, 0 at the edges */
-  for(int q=0;q<6&&ok;q++){ok=fread(o,sizeof(A2),1,f)==1;if(ok)for(int j=0;j<NY;j++)for(int i=0;i<NX;i++){if(q&&q<5&&land[j][i]<=.5f&&ice[j][i]<=.5f)continue;(*keep2[q])[j][i]+=w[j][i]*(o[0][j][i]-(*keep2[q])[j][i]);}}
-  for(int q=0;q<8&&ok;q++){ok=fread(o,sizeof o,1,f)==1||q==7;if(ok&&X[q])PAR for(int k=0;k<L;k++)for(int j=0;j<NY;j++)for(int i=0;i<NX;i++){float*x=&((float(*)[L][NX])X[q])[j][k][i];*x+=w[j][i]*(o[k][j][i]-*x);}}
-  fclose(f);return ok;}
+/* Where a kept state fades into the world run, the winds of the two do not fit together: as much air as they disagree about would pile up there and run through the country as waves of pressure.
+   So after the fading the whole column gets the small wind (the same at every height) that makes the air pile up exactly as the two states themselves say, each with its share. */
+static A2 jU,jV,jD,jR,jX,jP,jQ;
+static void colflux(float*(*u_)(int,int,int),float*(*v_)(int,int,int),A2 p){PAR for(int j=0;j<NY;j++)for(int i=0;i<NX;i++){int a=MAX(i-1,0),b=MAX(j-1,0);float pu=.5f*(p[j][i]+p[j][a]),pv=.5f*(p[j][i]+p[b][i]),x=0,y=0;FK{float da=A[k+1]-A[k],db=B[k+1]-B[k];x+=*u_(k,j,i)*(da+db*pu);y+=*v_(k,j,i)*(da+db*pv);}jU[j][i]=x/mu_[j][i];jV[j][i]=y/mv_[j][i];}}
+static float*uat(int k,int j,int i){return&u[j][k][i];}static float*vat(int k,int j,int i){return&v[j][k][i];}
+static float (*jf1)[NY][NX],(*jf2)[NY][NX];static float*u1at(int k,int j,int i){return&jf1[k][j][i];}static float*v1at(int k,int j,int i){return&jf2[k][j][i];}
+static void fdiv(A2 d){PAR for(int j=0;j<NY;j++)for(int i=0;i<NX;i++)d[j][i]=(i<NX-1&&j<NY-1)?jU[j][i+1]-jU[j][i]+jV[j+1][i]-jV[j][i]:0;}
+static double dot(A2 a,A2 b){double s=0;
+_Pragma("omp parallel for reduction(+:s)")
+  for(int j=0;j<NY;j++){double r=0;for(int i=0;i<NX;i++)r+=a[j][i]*b[j][i];s+=r;}return s;}
+/* jR: right side with the sign turned -> jX: the field whose slopes make up for it, nothing at the edge of the map */
+static int even(void){memset(jX,0,sizeof jX);memcpy(jP,jR,sizeof jP);double rr=dot(jR,jR),e=rr*1e-6;int n=0;
+  for(;n<4000&&rr>e&&rr>0;n++){PAR for(int j=0;j<NY;j++)for(int i=0;i<NX;i++)jQ[j][i]=(i<4||j<4||i>=NX-4||j>=NY-4)?0:4*jP[j][i]-jP[j][i-1]-jP[j][i+1]-jP[j-1][i]-jP[j+1][i];double al_=rr/dot(jP,jQ);
+    PAR for(int j=0;j<NY;j++)for(int i=0;i<NX;i++){jX[j][i]+=al_*jP[j][i];jR[j][i]-=al_*jQ[j][i];}double r=dot(jR,jR),be=r/rr;rr=r;PAR for(int j=0;j<NY;j++)for(int i=0;i<NX;i++)jP[j][i]=jR[j][i]+be*jP[j][i];}return n;}
+static double left_(A2 want,A2 now){double r0=0;memset(jR,0,sizeof jR);for(int j=4;j<NY-4;j++)for(int i=4;i<NX-4;i++){jR[j][i]=now[j][i]-want[j][i];r0+=jR[j][i]*jR[j][i];}return sqrt(r0/G2);}
+/* push of the pressure on the whole column of air, at the edges of the cells: slope of the summed-up pressure, and of the ground */
+static float*tat(int k,int j,int i){return&th[j][k][i];}
+static A2 jH;static void colpush(float*(*t_)(int,int,int),A2 p,A2 fx,A2 fy){static A2 S;PAR for(int j=0;j<NY;j++)for(int i=0;i<NX;i++){float s=0,h=0;FK{float q=.5f*(A[k]+A[k+1]+(B[k]+B[k+1])*p[j][i]),T=q>1?*t_(k,j,i)*powf(q*1e-5f,KAP):0;s+=T*(A[k+1]-A[k]+(B[k+1]-B[k])*p[j][i]);h+=T*(B[k+1]-B[k]);}S[j][i]=s*R/GR;jH[j][i]=h*R/GR;}
+  PAR for(int j=0;j<NY;j++)for(int i=0;i<NX;i++){int a=MAX(i-1,0),b=MAX(j-1,0);fx[j][i]=S[j][a]-S[j][i]-.5f*(p[j][i]+p[j][a])*(zs[j][i]-zs[j][a]);fy[j][i]=S[b][i]-S[j][i]-.5f*(p[j][i]+p[b][i])*(zs[j][i]-zs[b][i]);}}
+static void fitpress(A2 fx,A2 fy){ /* fx, fy: the push that the two states have, each with its share */ static A2 want,now,gx,gy,p00;memcpy(p00,ps,sizeof ps);
+  #define DIV(d,a,b) PAR for(int j=0;j<NY;j++)for(int i=0;i<NX;i++)d[j][i]=(i<NX-1&&j<NY-1)?a[j][i+1]-a[j][i]+b[j+1][i]-b[j][i]:0;
+  DIV(want,fx,fy)double a=0,b=0;for(int r=0;r<4;r++){colpush(tat,ps,gx,gy);DIV(now,gx,gy)b=left_(want,now);if(!r)a=b;PAR for(int j=0;j<NY;j++)for(int i=0;i<NX;i++)jR[j][i]=-jR[j][i];even();PAR for(int j=0;j<NY;j++)for(int i=0;i<NX;i++)ps[j][i]+=jX[j][i]/MAX(jH[j][i],3000.f);}
+  double s=0,m=0;float x=0;for(int j=0;j<NY;j++)for(int i=0;i<NX;i++){float d=ps[j][i]-p00[j][i];s+=d*d;m+=d;x=MAX(x,fabsf(d));}printf("pressure of the kept state fitted to that around it: %.2f mb, mean %+.2f, at most %.2f; push out of balance %.3g, then %.3g\n",sqrt(s/G2)/100,m/G2/100,x/100,a,b);}
+static void fitwinds(A2 want){ /* want: how much air should pile up in every column */ static A2 now;colflux(uat,vat,ps);fdiv(now);double r0=left_(want,now);int n=even();
+  double s=0;float m=0;for(int j=1;j<NY;j++)for(int i=1;i<NX;i++){float pu=.5f*(ps[j][i]+ps[j][i-1])-A[0],pv=.5f*(ps[j][i]+ps[j-1][i])-A[0],a=(jX[j][i]-jX[j][i-1])*mu_[j][i]/pu,b=(jX[j][i]-jX[j-1][i])*mv_[j][i]/pv;FK{u[j][k][i]+=a;v[j][k][i]+=b;}s+=a*a+b*b;m=MAX(m,MAX(fabsf(a),fabsf(b)));}
+  printf("winds fitted: %.3f m/s, at most %.2f, %d rounds; before, air piled up by mistake: %.2f mb an hour\n",sqrt(s/G2),m,n,r0/DX*36);}
+static int keepone(const char*fn){FILE*f=fopen(fn,"rb");if(!f)return 0;static A2 w,aw,p1,d0,d1,fx0,fy0,fx1,fy1;KX int ok=fread(w,sizeof w,1,f)==1; /* first the weight of the kept state: 1 inside, 0 at the edges */
+  int fit=!getenv("NOFIT");if(fit){colflux(uat,vat,ps);fdiv(d0);colpush(tat,ps,fx0,fy0);PAR for(int j=0;j<NY;j++)for(int i=0;i<NX;i++){float a=w[j][i];if(i>0&&j>0&&i<NX-1&&j<NY-1){for(int y=-1;y<2;y++)for(int x=-1;x<2;x++)if(w[j+y][i+x]<=.005f)a=0;}else a=0;aw[j][i]=a;}}
+  for(int q=0;q<6&&ok;q++){ok=fread(o,sizeof(A2),1,f)==1;if(ok&&q==0)memcpy(p1,o,sizeof p1);if(ok)for(int j=0;j<NY;j++)for(int i=0;i<NX;i++){if(q&&q<5&&land[j][i]<=.5f&&ice[j][i]<=.5f)continue;(*keep2[q])[j][i]+=w[j][i]*(o[0][j][i]-(*keep2[q])[j][i]);}}
+  if(fit&&ok){jf1=al(sizeof o);jf2=al(sizeof o);}
+  for(int q=0;q<8&&ok;q++){ok=fread(o,sizeof o,1,f)==1||q==7;if(fit&&ok&&q<2)memcpy(q?jf2:jf1,o,sizeof o);if(fit&&ok&&q==1){colflux(u1at,v1at,p1);fdiv(d1);}if(fit&&ok&&q==2){memcpy(jf1,o,sizeof o);colpush(u1at,p1,fx1,fy1);}
+    if(ok&&X[q])PAR for(int k=0;k<L;k++)for(int j=0;j<NY;j++)for(int i=0;i<NX;i++){float*x=&((float(*)[L][NX])X[q])[j][k][i];*x+=w[j][i]*(o[k][j][i]-*x);}}
+  if(fit&&ok){PAR for(int j=0;j<NY;j++)for(int i=0;i<NX;i++){int e=MAX(i-1,0),g=MAX(j-1,0);float a=aw[j][i];if(a>0)d0[j][i]+=a*(d1[j][i]-d0[j][i]);if(a>0&&aw[j][e]>0)fx0[j][i]+=.5f*(a+aw[j][e])*(fx1[j][i]-fx0[j][i]);if(a>0&&aw[g][i]>0)fy0[j][i]+=.5f*(a+aw[g][i])*(fy1[j][i]-fy0[j][i]);}if(!getenv("NOFITP"))fitpress(fx0,fy0);fitwinds(d0);}
+  if(fit){free(jf1);free(jf2);jf1=jf2=0;}fclose(f);return ok;}
+static int keepload(const char*list){char b[2000],*q,*c=0;int ok=0;strncpy(b,list,1999);b[1999]=0;for(q=strtok_r(b,",",&c);q;q=strtok_r(0,",",&c)){ok=keepone(q);if(!ok)break;}return ok;} /* several states: one after the other, each fading into what is there */
 /* the state with the corrections of this hour's reports already in it; the run itself takes them in slowly */
 static void keepfed(const char*fn,int ns){A3*X[]={u,v,th,qv};float*b=al(4*sizeof(A3)+sizeof(A2)),*p=b;for(int q=0;q<4;q++,p+=(size_t)G2*L)memcpy(p,X[q],sizeof(A3));memcpy(p,ps,sizeof(A2));
   for(int n=0;n<ns;n++)feed();keepsave(fn);p=b;for(int q=0;q<4;q++,p+=(size_t)G2*L)memcpy(X[q],p,sizeof(A3));memcpy(ps,p,sizeof(A2));free(b);}

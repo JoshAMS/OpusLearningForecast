@@ -14,11 +14,12 @@ try: # the ground now: snow, soil water and soil warmth, plants
         if q.returncode==0:print('OK ground of',g.strftime('%d %Hz'),flush=True);break
 except Exception as e:print('NOTE land.py',repr(e)[-200:],flush=True)
 room=__import__('shutil').disk_usage(W).free/1e9;print('free disk %.0f GB'%room,'NOTE too little for the 16-mile grid, 32 miles this time' if room<10 and PART=='world' else '',flush=True)
-WHYNOT=''
+WHYNOT='';DONE_=False;HELP=lambda:'| nothing went wrong: the run of this hour is already done' if DONE_ else '| ask the user for help: three tries failed, the last because of: '+WHYNOT
 for k in range(3): # a run that fails is tried again on the 32-mile grid with the usual settings, then also without the satellite soundings
     if k:print('REPAIR try %d:'%(k+1),('32 miles, usual settings','32 miles, usual settings, without satellite soundings')[k-1],flush=True)
     L=open(W+'step%d.log'%k,'w+');r=subprocess.run(P('step.py','run'),stdout=L,stderr=subprocess.STDOUT,env={**os.environ,**({'NOWHY':'1','COARSE':'1',**({'SAFE':'1'} if k>1 else {})} if k else {'COARSE':'1'} if room<10 else {})}).returncode;L.seek(0);print('\n'.join(l for l in L.read().split('\n') if 'ECCODES' not in l)[-14000:],flush=True);print('step.py ended with code',r,'after %.0f s'%(time.time()-t),flush=True)
-    if r==0:break
+    if r==0:
+        L.seek(0);DONE_='ALREADY DONE' in L.read();break
     L.seek(0);WHYNOT=([l for l in L.read().split('\n') if 'Error' in l and 'HTTP' not in l] or ['no reason given'])[-1][:200]
 def part(f,x,lim):
     try:a=subprocess.run(P(f,*x),capture_output=True,text=True,timeout=lim,env={**os.environ,'OCRES':'85'});print(a.stdout[-1800:],a.stderr[-600:] if a.returncode else '',flush=True);return a.returncode==0
@@ -26,11 +27,11 @@ def part(f,x,lim):
 if PART=='us':
     ok=r==0 and os.path.exists(W+'out/us.json')
     if ok:part('parts.py',['us'],120)
-    print('READY TO SAVE' if ok else 'NO NEW RUN','%.0f s'%(time.time()-t),'' if ok else '| ask the user for help: three tries failed, the last because of: '+WHYNOT);sys.exit()
+    print('READY TO SAVE' if ok else 'NO NEW RUN','%.0f s'%(time.time()-t),'' if ok else HELP());sys.exit()
 if PART=='long':
     ok=r==0 and os.path.exists(W+'long_in/day5.npz') and part('long.py',['all'],4800) and os.path.exists(W+'out/longmeta.json')
     if ok:part('parts.py',['long'],120)
-    print('READY TO SAVE' if ok else 'NO NEW RUN','%.0f s'%(time.time()-t),'' if ok else '| ask the user for help: three tries failed, the last because of: '+WHYNOT);sys.exit()
+    print('READY TO SAVE' if ok else 'NO NEW RUN','%.0f s'%(time.time()-t),'' if ok else HELP());sys.exit()
 try:m.wait(max(60,1500-(time.time()-t)))
 except subprocess.TimeoutExpired:m.kill();print('NOTE models.py took too long and was stopped')
 print(open(W+'models.log').read()[-1500:],flush=True);done=r==0 and os.path.exists(W+'out/state.json')
@@ -44,4 +45,4 @@ new=' '.join(sorted(f for f in os.listdir(W+'pages') if f.endswith('.js'))) if o
 if done:
     part('score.py',[],300);part('longlearn.py',[],300);part('why.py',[],900);part('guard.py',[],120)
     print('READY TO SAVE %.0f s'%(time.time()-t),'| new model files:',new,flush=True)
-else:print('NO NEW RUN','%.0f s'%(time.time()-t),'| ask the user for help: three tries failed, the last because of: '+WHYNOT,'| new model files:',new)
+else:print('NO NEW RUN','%.0f s'%(time.time()-t),HELP(),'| new model files:',new)

@@ -33,6 +33,8 @@ def lay(S,M,zm,z6,A,B): # a state on ground of height zm -> on the ground of the
     return S,np.stack(N)
 def pack(raw,shape,L,half=False,Q3=Q3,z=None,z6=None,lev=None): # what us.c keeps -> bytes. half: at 6 miles, on the ground of the 6-mile model. z: height of the ground
     ny,nx=shape;a=np.memmap(raw,'<f4','r');n=ny*nx;f=(lambda x:x.reshape(-1,ny//2,2,nx//2,2).mean((2,4))) if half else (lambda x:x);g=lambda i,m:f(np.array(a[i*n:(i+m)*n]).reshape(m,ny,nx));S=np.stack([g(k,1)[0] for k in range(6)]);G=lambda v:g(6+v*L,L)
+    if half:
+        G_=G;G=lambda v:G_(v) if v>1 else (lambda x:x[:,:,::2].reshape(L,ny//2,2,nx//2).mean(2) if v==0 else x[:,::2].reshape(L,ny//2,nx//2,2).mean(3))(np.array(a[(6+v*L)*n:(6+(v+1)*L)*n]).reshape(L,ny,nx))
     if z is not None:
         z=f(z[None].astype(np.float32))[0]
         if half and z6 is not None:S,N=lay(S,np.stack([G(v) for v in range(MOV)]),z,z6,*lev);z=z6;G=lambda v:N[v]
@@ -197,10 +199,11 @@ def export(f,us,L,T,made,path):
     s=json.dumps(D,separators=(',',':'));open(path,'w').write(s);return len(s)
 # ---- for the long runs: the three strips put together on the 6-mile grid ----
 NYL,NXL=400,640
-def place(at,h,w,ramp=10): # where a strip lies on the 6-mile grid (every k-th cell of it if h is that much smaller), and its weight: the strips fade into each other
+PATHS={}
+def place(at,h,w,ramp=10,right=True): # where a strip lies on the 6-mile grid (every k-th cell of it if h is that much smaller), and its weight: the strips fade into each other
     oi,oj,nx,ny=at;k=nx//2//w;q=rim(h*k,w*k,4,14).astype(np.float32);x=np.arange(w*k)
     if oi>0:q*=np.clip((x-ramp)/20,0,1).astype(np.float32)
-    if oi+nx<1008:q*=np.clip((w*k-1-ramp-x)/20,0,1).astype(np.float32)
+    if right and oi+nx<1008:q*=np.clip((w*k-1-ramp-x)/20,0,1).astype(np.float32)
     y0,x0=(oj//2+40)//k,(oi//2+68)//k;return (Ellipsis,slice(y0,y0+h),slice(x0,x0+w)),q[::k,::k],(NYL//k,NXL//k)
 def blend(parts): # [(at, [...,row,column])] -> sum of the strips and their weight
     A=W_=None
@@ -211,8 +214,12 @@ def blend(parts): # [(at, [...,row,column])] -> sum of the strips and their weig
     return A/np.maximum(W_,1e-6),np.clip(W_,0,1)
 def picture(B,path=None,L=30): # B: [(at, bytes)] states at 6 miles -> weight, six ground fields, eight fields of the air; path: also as us.c reads it with INIT
     U=[(at,)+unpack(b,L,ground6()[at[1]//2+40:at[1]//2+40+at[3]//2,at[0]//2+68:at[0]//2+68+at[2]//2]) for at,b in B];S,w=blend([(a,x) for a,x,_ in U]);M,_=blend([(a,y) for a,_,y in U])
-    if path:
-        with open(path,'wb') as f:f.write(w.astype('<f4').tobytes());f.write(S.astype('<f4').tobytes());f.write(M.astype('<f4').tobytes())
+    if path: # one file for each strip: us.c takes them in from west to east, each fades into what is there already
+        for n,(at,s,m) in enumerate(sorted(U,key=lambda x:x[0][0])):
+            c,q,sh=place(at,*s.shape[-2:],right=False);z=np.zeros(sh,np.float32)
+            with open('%s%d'%(path,n),'wb') as f:
+                for x in(q,*s,*m.reshape(-1,*m.shape[-2:])):z[c[1:]]=x;f.write(z.astype('<f4').tobytes())
+        PATHS[path]=','.join('%s%d'%(path,n) for n in range(len(U)))
     return w,S,M
 def files(kind,D=None):
     o=[]
@@ -267,8 +274,10 @@ def long_us(us,ST,TH,cache,log=print,hours=48,env=None,D=None): # the forecast f
     for v in V3:y={h:W1*R[v][n]+(1-W1)*(Q[h][v] if v in Q[h] else 0) for n,h in enumerate(k3)};f[v]=np.stack([y[h//3*3] if h%3==0 or h//3*3+3 not in y else y[h//3*3]*(1-h%3/3)+y[h//3*3+3]*(h%3/3) for h in range(E+1)]).astype(np.float32)
     gc=us.run(ST,TH,[],hours=E//3*3,cache=cache,log=lambda *a:None,start=0,fill=True,nudge=False);assert len(gc)==len(k3),(len(gc),len(k3));col=Wc*col+(1-Wc)*gc;gc=None;log('first day from Rapid of %s (hours 0 to %d) put together, %.0f s'%(iso(T),E,time.time()-t))
     # from there on: 6 miles
-    g=us.run(ST,TH,[],hours=hours,cache=cache,log=log,start=E,nudge=False,env={**(env or {}),'INIT':W+'rend.raw'});os.remove(W+'rend.raw')
+    g=us.run(ST,TH,[],hours=hours,cache=cache,log=log,start=E,nudge=False,env={**(env or {}),'INIT':PATHS[W+'rend.raw']});[os.remove(p) for p in PATHS.pop(W+'rend.raw').split(',') if os.path.exists(p)]
     if g['stopped']:raise RuntimeError('the second day broke off at hour %s'%g['stopped'])
+    for v in V3: # these maps come from Rapid every 3 hours: the hours after the last one lead over to the start of the 6-mile run
+        for h in range(k3[-1]+1,E+1):x=(h-k3[-1])/(E-k3[-1]);f[v][h]=f[v][k3[-1]]*(1-x)+g[v][0]*x
     for v in list(f):y=g[v][1:]+((f[v][E]-g[v][0]) if v in('rain','snow') else 0);f[v]=np.concatenate([f[v],y.astype(np.float32)])
     jump={v:round(float(np.sqrt(np.mean((g[v][1]-f[v][E])[40:-40,100:-100]**2))),2) for v in('T2','U10','SLP')};usual={v:round(float(np.sqrt(np.mean((f[v][E]-f[v][E-1])[40:-40,100:-100]**2))),2) for v in jump};log('change over the seam hour',jump,'the hour before',usual)
     c2=g['columns'];k=[h for h in range(E,hours+1) if h%3==0];f.update(columns=np.concatenate([col,c2[1:] if k[0]==E else c2]),hours=np.arange(hours+1),stopped=None,t0=float(TH),z=FX['z'],land=FX['land'],outer={**{h:q['outer'] for h,q in Q.items() if h<=E},**g['outer']},rapid=int(T));assert len(f['columns'])==hours//3+1 and all(len(f[v])==hours+1 for v in HV+V3);return f
