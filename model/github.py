@@ -1,0 +1,82 @@
+"""The runs also on GitHub: branch "runs" of the user's repository holds the same as the page's database and the maps beside the page, as plain files, with a copy of the page that reads them.
+python3 github.py PART (world, us, long, w, m, e), after "writes": sends the files that "writes" listed. What is deleted here is deleted there too.
+Nothing is downloaded but names; the branch keeps one commit, so that files that were deleted do not go on taking up room."""
+import json,os,re,subprocess,sys,time,random,datetime as dt
+W=os.path.dirname(os.path.abspath(__file__))+'/';URL=os.environ.get('GHURL','https://github.com/JoshAMS/OpusLearningForecast');BR='runs';G=os.environ.get('GHDIR',W+'gh');NOTE_=W+'out/gh.json'
+SEEN_={'set':{},'rm':[]}
+def tee(*a,**k): # stands in for print while "writes" lists its files, and notes them down
+    print(*a,**k);t=' '.join(str(x) for x in a)
+    try:
+        if t.startswith('PAGE FILES'):
+            m=re.match(r'PAGE FILES files: (\[.*\]) remove: (\[.*\])$',t);SEEN_['set'].update({x['as']:x['path'] for x in json.loads(m[1])});SEEN_['rm']+=json.loads(m[2])
+        elif re.match(r'(CALL \d+|LAST CALL|THEN)',t) and '[' in t:
+            for x in json.loads(t[t.index('['):]):
+                p='data/'+x['path']+'.json'
+                if x['op']=='set':SEEN_['set'][p]=x['file_path']
+                elif x['op']=='delete':SEEN_['rm'].append(p)
+        else:return
+        json.dump(SEEN_,open(NOTE_,'w'))
+    except Exception as e:print('NOTE not noted for GitHub:',repr(e)[:120])
+def git(*a,inp=None,t=600,env=None):
+    r=subprocess.run(['git','-C',G,*a],input=inp,capture_output=True,text=True,timeout=t,env={**os.environ,'GIT_TERMINAL_PROMPT':'0',**(env or {})})
+    if r.returncode:raise RuntimeError('git %s: %s'%(a[0],r.stderr.strip()[-300:]))
+    return r.stdout.strip()
+def prune(names,rd): # files of runs that the lists no longer name. rd: reads one record
+    ok=set();L=lambda p,k:(rd('data/'+p+'.json') or {}).get(k) or []
+    R,LR,S,U=L('core/runs','runs'),L('core/lruns','runs'),L('core/lruns','seen'),L('us/uruns','runs');sn=rd('data/us/snd.json') or {}
+    if R:ok|={'data/arch/%s_%d.json'%(r['id'],i) for r in R for i in range(r['parts'])}
+    if LR:ok|={'data/arch/L%s_%d.json'%(r['id'],i) for r in LR for i in range(r['parts'])}
+    ok|={'data/arch/S'+v[:13].translate(str.maketrans('','','-T'))+'.json' for v in S};ok|={'old/us_%s.json'%u['id'] for u in U}|{'old/r_%s.json'%u['id'] for u in U if u.get('r')}
+    if sn.get('id'):ok|={'data/arch/P%s_%d.json'%(sn['id'],i) for i in range(sn['hours'])}
+    have=lambda n:R if re.match(r'data/arch/\d',n) else LR if n.startswith('data/arch/L') else S if n.startswith('data/arch/S') else sn if n.startswith('data/arch/P') else U
+    return [n for n in names if re.match(r'(data/arch/|old/)',n) and n not in ok and have(n)]
+def readme(rd,names,rap):
+    E=lambda s:(dt.datetime.strptime(s[:19],'%Y-%m-%dT%H:%M:%S')).replace(tzinfo=dt.timezone.utc)
+    try:
+        from zoneinfo import ZoneInfo;Z=ZoneInfo('America/New_York');n=lambda s:E(s).astimezone(Z).strftime('%a %b %-d, %-I:%M %p ET')
+        n('2026-01-01T00:00:00')
+    except Exception:n=lambda s:E(s).strftime('%a %b %-d, %H:%M UTC')
+    R=(rd('data/core/runs.json') or {}).get('runs') or [];L={r['id'] for r in (rd('data/core/lruns.json') or {}).get('runs') or []};U=(rd('data/us/uruns.json') or {}).get('runs') or [];near=lambda r,X:next((x for x in X if abs((E(x['made'])-E(r['made'])).total_seconds())<900),None);LR=(rd('data/core/lruns.json') or {}).get('runs') or []
+    T=['# OLF runs','','The forecasts of OpusLearningForecast, saved by the runs themselves. The newest long run was made **%s**%s.'%(n(max(r['made'] for r in R)) if R else '?','; OLF-Rapid last ran for **%s**'%n(max(rap)) if rap else ''),'','To see them as maps, open `index.html` of this branch through a web server (GitHub Pages, or `python3 -m http.server` in a downloaded copy), then choose a run above the map.','','| Run made | Five days, world | US maps in detail | Two weeks |','|---|---|---|---|']
+    for r in sorted(R,key=lambda r:r['made'],reverse=True):
+        u,l=near(r,U),near(r,LR);T.append('| %s | [files](data/arch/%s_0.json) | %s | %s |'%(n(r['made']),r['id'],('[6 miles](old/us_%s.json)'%u['id']+(', [3 miles](old/r_%s.json)'%u['id'] if u.get('r') else '')) if u else '',('[files](data/arch/L%s_0.json)'%l['id']) if l else ''))
+    return '\n'.join(T+['','Runs that are deleted from the page are deleted here too. This branch always holds one commit with everything that is kept; the code is on the branch `main`.',''])
+def send(sets,rm=(),what='',tries=8,models=None,daily=None): # sets: {name there: file here}
+    if not os.path.isdir(G+'/.git'):
+        os.makedirs(G,exist_ok=True);git('init','-q');git('remote','add','origin',URL);git('config','remote.origin.promisor','true');git('config','remote.origin.partialclonefilter','blob:none');git('config','user.name','OLF');git('config','user.email','noreply@anthropic.com')
+    for k in range(tries):
+        old=''
+        if git('ls-remote','origin','refs/heads/'+BR):git('fetch','-q','--depth','1','--filter=blob:none','origin','+refs/heads/%s:refs/remotes/origin/%s'%(BR,BR));old=git('rev-parse','refs/remotes/origin/'+BR)
+        ix={'GIT_INDEX_FILE':G+'/.git/olf_index'}
+        if os.path.exists(ix['GIT_INDEX_FILE']):os.remove(ix['GIT_INDEX_FILE'])
+        if old:git('read-tree',old,env=ix)
+        B={};add=lambda n,sha:git('update-index','--add','--cacheinfo','100644,%s,%s'%(sha,n),env=ix);S=dict(sets);was={}
+        def rd(n):
+            try:return json.loads(open(S[n]).read() if n in S else git('cat-file','blob',old+':'+n)) if n in S or old else None
+            except Exception:return None
+        was=(rd('data/index.json') or {}).get('_') or {};day=dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%d')
+        for tag,F in(('models',models or {}),('daily',daily or {})): # big files that need not come six times a day
+            for n,f in F.items():
+                if os.path.exists(f) and was.get(n)!=day:S[n]=f;was[n]=day
+        shas=git('hash-object','-w','--no-filters','--stdin-paths',inp='\n'.join(os.path.abspath(f) for f in S.values())+'\n').split() if S else []
+        git('update-index','--add','--index-info',inp=''.join('100644 %s\t%s\n'%(h,n) for n,h in zip(S,shas)),env=ix) if S else None
+        gone=lambda L:git('update-index','--force-remove','--stdin',inp='\n'.join(L)+'\n',env=ix) if L else None;ls=lambda:git('ls-files',env=ix).split('\n')
+        names=ls();dead=set(rm)&set(names)-set(S);dead|=set(prune([n for n in names if n not in dead],rd));gone(sorted(dead));names=[n for n in names if n not in dead]
+        I={}
+        for n in names:
+            m=re.match(r'data/(\w+)/(\w+)\.json$',n)
+            if m:I.setdefault(m[1],[]).append(m[2])
+        rap=[(rd('data/us/rmeta_%s.json'%a) or {}).get('t0') for a in'wme'];rap=[x for x in rap if x]
+        for n,t in(('data/index.json',json.dumps({**I,'_':was},separators=(',',':'))),('README.md',readme(rd,names,rap)),('.nojekyll','')):add(n,git('hash-object','-w','--stdin',inp=t))
+        tree=git('write-tree','--missing-ok',env=ix);c=git('commit-tree',tree,'-m','OLF %s, %s UTC'%(what or 'runs',dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%d %H:%M')))
+        try:git('push','-q','--force-with-lease=refs/heads/%s:%s'%(BR,old),'origin','%s:refs/heads/%s'%(c,BR));print('DONE GitHub: %d files sent, %d deleted, %d there now'%(len(S),len(dead),len(names)));return c
+        except RuntimeError as e:
+            if k==tries-1:raise
+            print('again:',str(e)[-160:]);time.sleep(random.uniform(2,9))
+def main():
+    P=sys.argv[1];x=json.load(open(NOTE_));S={n:f for n,f in x['set'].items() if os.path.exists(f)}
+    for n in {'us':['us_mem.json'],'long':['long_mem.json'],'w':['rmem_w.json'],'m':['rmem_m.json'],'e':['rmem_e.json']}.get(P,[]):
+        if os.path.exists(W+'out/'+n):S['learned/'+n]=W+'out/'+n
+    try:send(S,x['rm'],{'world':'world run','us':'US run','long':'two-week run'}.get(P,'Rapid '+P),models={n:W+'pages/'+n for n in('gfs.js','euro.js','icon.js')} if P=='world' else None,daily={'learned/state.json':W+'out/state.json'} if P=='world' else None)
+    except Exception as e:print('NOTE GitHub did not take the run:',repr(e)[:400])
+if __name__=='__main__':main()

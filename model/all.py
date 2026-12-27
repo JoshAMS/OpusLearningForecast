@@ -1,0 +1,47 @@
+"""One part of a run: PART=world|us|long python3 all.py. Each part has a machine of its own and starts from the same reports.
+world: reports, the start, five days at 16 miles, the check of earlier runs, the search for causes. us: the 6-mile US model and the hurricane boxes. long: the two weeks."""
+import subprocess,sys,os,json,time,datetime as dt
+PART=os.environ.setdefault('PART','world');os.environ.setdefault('PYTHONUNBUFFERED','1');W=os.path.dirname(os.path.abspath(__file__))+'/';t=time.time();P=lambda f,*a:[sys.executable,'-W','ignore',W+f,*a];print('part:',PART,flush=True)
+try: # room for the big run: the machine has 8 GB, and the run needs most of it
+    if 'Swap:              0' in subprocess.run(['free','-m'],capture_output=True,text=True).stdout:print(subprocess.run('fallocate -l 3G /swapf && chmod 600 /swapf && mkswap /swapf >/dev/null && swapon /swapf && echo OK swap',shell=True,capture_output=True,text=True).stdout.strip())
+except Exception as e:print('NOTE swap',repr(e)[:100])
+m=subprocess.Popen(P('models.py'),stdout=open(W+'models.log','w'),stderr=subprocess.STDOUT) if PART=='world' else None
+try:q=subprocess.run(P('season.py'),capture_output=True,text=True,timeout=600);print(q.stdout[-900:],q.stderr[-400:] if q.returncode else '',flush=True) # today's sea, ice and snow, before anything reads the grid
+except Exception as e:print('NOTE season.py',repr(e)[-200:],flush=True)
+try: # the ground now: snow, soil water and soil warmth, plants
+    for b in range(5,41,6):
+        g=dt.datetime.utcnow()-dt.timedelta(hours=b);g=g.replace(hour=g.hour//6*6,minute=0);q=subprocess.run(P('land.py',g.strftime('%Y%m%d%H'),W+'ground.npz'),capture_output=True,text=True,timeout=300)
+        if q.returncode==0:print('OK ground of',g.strftime('%d %Hz'),flush=True);break
+except Exception as e:print('NOTE land.py',repr(e)[-200:],flush=True)
+room=__import__('shutil').disk_usage(W).free/1e9;print('free disk %.0f GB'%room,'NOTE too little for the 16-mile grid, 32 miles this time' if room<10 and PART=='world' else '',flush=True)
+WHYNOT=''
+for k in range(3): # a run that fails is tried again on the 32-mile grid with the usual settings, then also without the satellite soundings
+    if k:print('REPAIR try %d:'%(k+1),('32 miles, usual settings','32 miles, usual settings, without satellite soundings')[k-1],flush=True)
+    L=open(W+'step%d.log'%k,'w+');r=subprocess.run(P('step.py','run'),stdout=L,stderr=subprocess.STDOUT,env={**os.environ,**({'NOWHY':'1','COARSE':'1',**({'SAFE':'1'} if k>1 else {})} if k else {'COARSE':'1'} if room<10 else {})}).returncode;L.seek(0);print('\n'.join(l for l in L.read().split('\n') if 'ECCODES' not in l)[-14000:],flush=True);print('step.py ended with code',r,'after %.0f s'%(time.time()-t),flush=True)
+    if r==0:break
+    L.seek(0);WHYNOT=([l for l in L.read().split('\n') if 'Error' in l and 'HTTP' not in l] or ['no reason given'])[-1][:200]
+def part(f,x,lim):
+    try:a=subprocess.run(P(f,*x),capture_output=True,text=True,timeout=lim,env={**os.environ,'OCRES':'85'});print(a.stdout[-1800:],a.stderr[-600:] if a.returncode else '',flush=True);return a.returncode==0
+    except Exception as e:print('NOTE',f,repr(e)[-300:],flush=True);return False
+if PART=='us':
+    ok=r==0 and os.path.exists(W+'out/us.json')
+    if ok:part('parts.py',['us'],120)
+    print('READY TO SAVE' if ok else 'NO NEW RUN','%.0f s'%(time.time()-t),'' if ok else '| ask the user for help: three tries failed, the last because of: '+WHYNOT);sys.exit()
+if PART=='long':
+    ok=r==0 and os.path.exists(W+'long_in/day5.npz') and part('long.py',['all'],4800) and os.path.exists(W+'out/longmeta.json')
+    if ok:part('parts.py',['long'],120)
+    print('READY TO SAVE' if ok else 'NO NEW RUN','%.0f s'%(time.time()-t),'' if ok else '| ask the user for help: three tries failed, the last because of: '+WHYNOT);sys.exit()
+try:m.wait(max(60,1500-(time.time()-t)))
+except subprocess.TimeoutExpired:m.kill();print('NOTE models.py took too long and was stopped')
+print(open(W+'models.log').read()[-1500:],flush=True);done=r==0 and os.path.exists(W+'out/state.json')
+if done:
+    try:
+        h=json.load(open(W+'pages/models.json')) if os.path.exists(W+'pages/models.json') else None;s=json.load(open(W+'out/state.json'))
+        if h:s['models']=h;json.dump(s,open(W+'out/state.json','w'),separators=(',',':'))
+    except Exception as e:print('NOTE',e)
+    a=subprocess.run(P('archive.py'),capture_output=True,text=True);print(a.stdout[-600:],a.stderr[-600:] if a.returncode else '')
+new=' '.join(sorted(f for f in os.listdir(W+'pages') if f.endswith('.js'))) if os.path.isdir(W+'pages') else ''
+if done:
+    part('score.py',[],300);part('longlearn.py',[],300);part('why.py',[],900);part('guard.py',[],120)
+    print('READY TO SAVE %.0f s'%(time.time()-t),'| new model files:',new,flush=True)
+else:print('NO NEW RUN','%.0f s'%(time.time()-t),'| ask the user for help: three tries failed, the last because of: '+WHYNOT,'| new model files:',new)

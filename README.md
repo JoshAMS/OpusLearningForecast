@@ -1,2 +1,20 @@
 # OpusLearningForecast
 A weather model powered by Opus that learns, run after run. Short term hourly runs and long term runs every 4 hours.
+
+
+## Where things are
+
+- **[Branch `runs`](../../tree/runs)**: the forecasts. Every run saves itself there: the long runs at 1:12, 5:12 and 9:12 AM and PM Eastern, and OLF-Rapid every hour at :32. Older runs stay as long as they stay on the forecast page.
+- **`model/`**: the code of the model. `all.py` makes a long run, `rapid.py` the hourly 3-mile run of the United States.
+- **`page/`**: the code of the forecast page. A working copy with its data is on the branch `runs`.
+
+## The parts
+
+| Part | Area | Grid | How far |
+|---|---|---|---|
+| OLF-Rapid | lower 48 states | 3 miles | 25 hours |
+| OLF-US | United States | 3, then 6 miles | 48 hours |
+| OLF | world | 16 miles | 5 days |
+| Two weeks | world | 32 miles | 14 days |
+
+The model starts from observations (stations, ships, balloons, planes, satellites, radar), works out the weather itself, and compares each run with what happened to correct the next ones.
