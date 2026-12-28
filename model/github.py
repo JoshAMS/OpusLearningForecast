@@ -73,10 +73,38 @@ def send(sets,rm=(),what='',tries=8,models=None,daily=None): # sets: {name there
         except RuntimeError as e:
             if k==tries-1:raise
             print('again:',str(e)[-160:]);time.sleep(random.uniform(2,9))
+AR='archive';ADAYS=32
+def full(P): # everything that a run gave, in full: {name there: file here}
+    m=json.load(open(W+'out/'+{'world':'meta.json','long':'longmeta.json','us':'us.json'}[P]));made=m['made'];t=made[:13].replace('-','').replace('T','_');D='full/%s/'%t;O={};j=lambda n,k:''.join(json.load(open(W+'out/%s%d.json'%(n,i)))['s'] for i in range(k))
+    def put(n,text):f=W+'out/full_'+n;open(f,'w').write(text);O[D+n]=f
+    if P=='world':put('world.json',j('part',m['parts']))
+    elif P=='us':put('us.json',open(W+'out/us.json').read())
+    else:put('twoweeks.json',j('long',m['parts']));put('twoweeks_maps.json',j('longmap',m['mparts']))
+    return O
+def archive(P,tries=8): # the full runs of the last month, on a branch of their own: too much for the website, and the page does not need them. Made for learning from them later
+    S=full(P)
+    for k in range(tries):
+        old='';ref='refs/remotes/origin/'+AR;ix={'GIT_INDEX_FILE':G+'/.git/olf_index_a'}
+        if git('ls-remote','origin','refs/heads/'+AR):git('fetch','-q','--depth','1','--filter=blob:none','origin','+refs/heads/%s:%s'%(AR,ref));old=git('rev-parse',ref)
+        if os.path.exists(ix['GIT_INDEX_FILE']):os.remove(ix['GIT_INDEX_FILE'])
+        if old:git('read-tree',old,env=ix)
+        sh=git('hash-object','-w','--no-filters','--stdin-paths',inp='\n'.join(os.path.abspath(f) for f in S.values())+'\n').split();git('update-index','--add','--index-info',inp=''.join('100644 %s\t%s\n'%(h,n) for n,h in zip(S,sh)),env=ix)
+        N=[n for n in git('ls-files',env=ix).split('\n') if n.startswith('full/')];cut=(dt.datetime.now(dt.timezone.utc)-dt.timedelta(days=ADAYS)).strftime('%Y%m%d_%H');dead=[n for n in N if n.split('/')[1]<cut]
+        if dead:git('update-index','--force-remove','--stdin',inp='\n'.join(dead)+'\n',env=ix);N=[n for n in N if n not in dead]
+        R=sorted({n.split('/')[1] for n in N},reverse=True);t=['# Full OLF runs','','Every long run of OLF in full, kept for %d days so that the model can be checked against what really happened and learn from it. Folders are named after the hour (UTC) a run was made.'%ADAYS,'','`world.json` five days, `us.json` 48 hours over the United States, `twoweeks.json` and `twoweeks_maps.json` the two weeks.','','%d runs, the newest %s UTC, the oldest %s UTC:'%(len(R),R[0].replace('_',' ')+':00',R[-1].replace('_',' ')+':00'),'']+['- [%s:00](full/%s): %s'%(r.replace('_',' '),r,', '.join(n.split('/')[2][:-5].replace('_',' ') for n in N if n.split('/')[1]==r)) for r in R]
+        git('update-index','--add','--cacheinfo','100644,%s,README.md'%git('hash-object','-w','--stdin',inp='\n'.join(t)+'\n'),env=ix);c=git('commit-tree',git('write-tree','--missing-ok',env=ix),'-m','OLF full %s run %s UTC'%(P,dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%d %H:%M')))
+        try:git('push','-q','--force-with-lease=refs/heads/%s:%s'%(AR,old),'origin','%s:refs/heads/%s'%(c,AR));print('DONE full run kept: %d files, %d runs there, %d files let go'%(len(S),len(R),len(dead)));return c
+        except RuntimeError as e:
+            if k==tries-1:raise
+            time.sleep(random.uniform(2,9))
 def main():
     P=sys.argv[1];x=json.load(open(NOTE_));S={n:f for n,f in x['set'].items() if os.path.exists(f)}
     for n in {'us':['us_mem.json'],'long':['long_mem.json'],'w':['rmem_w.json'],'m':['rmem_m.json'],'e':['rmem_e.json']}.get(P,[]):
         if os.path.exists(W+'out/'+n):S['learned/'+n]=W+'out/'+n
     try:send(S,x['rm'],{'world':'world run','us':'US run','long':'two-week run'}.get(P,'Rapid '+P),models={n:W+'pages/'+n for n in('gfs.js','euro.js','icon.js')} if P=='world' else None,daily={'learned/state.json':W+'out/state.json'} if P=='world' else None)
     except Exception as e:print('NOTE GitHub did not take the run:',repr(e)[:400])
-if __name__=='__main__':main()
+if __name__=='__main__':
+    main()
+    if sys.argv[1] in('world','us','long'):
+        try:archive(sys.argv[1])
+        except Exception as e:print('NOTE the full run was not kept on GitHub:',repr(e)[:300])

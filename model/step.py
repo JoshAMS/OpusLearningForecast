@@ -345,13 +345,13 @@ def writes(f,g=None,x3=None): # f: saved answer of db_list on the collection "co
             try:d=json.loads(l)
             except Exception:continue
             if 'id' in d:V[d['id']]=d
-    m=json.load(open(W+'out/meta.json'));cur=(V.get('meta') or {}).get('data') or {};slot='b' if cur.get('slot')=='a' else 'a';m['slot']=slot
+    m=json.load(open(W+'out/meta.json'));m['done']=in_();cur=(V.get('meta') or {}).get('data') or {};slot='b' if cur.get('slot')=='a' else 'a';m['slot']=slot
     if cur.get('slot') in('a','b') and cur.get('made')!=m['made']:m['prev']={k:cur.get(k) for k in('run','an','made','parts','slot')} # the run before stays readable in the other set of records
     json.dump(m,open(W+'out/meta_%s.json'%slot,'w'))
     e=lambda path,file:{'op':'set','path':'core/'+path,'file_path':W+'out/'+file,**({'ifVersion':V[path]['version']} if path in V else {})}
     L=[e('%s%d'%(slot,i),'part%d.json'%i) for i in range(m['parts'])];C=[L[i:i+4] for i in range(0,len(L),4)];end=[e('meta','meta_%s.json'%slot)];old=[]
     if os.path.exists(W+'out/arch.json'): # the finished forecast of this run, for the list of older runs: a week of them is kept
-        r=json.load(open(W+'out/arch.json'));R=[x for x in ((V.get('runs') or {}).get('data') or {}).get('runs',[]) if x['id']!=r['id']]+[r];R.sort(key=lambda x:x['made']);gone,R=thin(R,3,7,1)
+        r={**json.load(open(W+'out/arch.json')),'done':m['done']};R=[x for x in ((V.get('runs') or {}).get('data') or {}).get('runs',[]) if x['id']!=r['id']]+[r];R.sort(key=lambda x:x['made']);gone,R=thin(R,3,7,1)
         Q=[{'op':'set','path':'arch/%s_%d'%(r['id'],i),'file_path':W+'out/arch%d.json'%i} for i in range(r['parts'])];C+=[Q[i:i+3] for i in range(0,len(Q),3)];json.dump({'runs':R},open(W+'out/runs_%s.json'%slot,'w'));end.append(e('runs','runs_%s.json'%slot));old=[{'op':'delete','path':'arch/%s_%d'%(x['id'],i),'ifVersion':1} for x in gone[:6] for i in range(x['parts'])]
         json.dump({'runs':gone[6:]+R},open(W+'out/runs_%s.json'%slot,'w'))
     if os.path.exists(W+'out/score.json'):end.append(e('score','score.json'))
@@ -399,7 +399,7 @@ def uswrites(f,g): # what the US machine saves. f, g: saved answers of db_list o
         return o
     V,U=rd(f),rd(g);t=open(W+'out/us.json').read();u=json.loads(t);su='b' if ((U.get('meta') or {}).get('data') or {}).get('slot')=='a' else 'a';N=228000;P=[t[i:i+N] for i in range(0,len(t),N)];o=lambda p,f:{'op':'set','path':'us/'+p,'file_path':W+'out/'+f,**({'ifVersion':U[p]['version']} if p in U else {})};e=lambda path,file:{'op':'set','path':'core/'+path,'file_path':W+'out/'+file,**({'ifVersion':V[path]['version']} if path in V else {})};X=[];C=[];end=[];old=[]
     for i,x in enumerate(P):json.dump({'run':u['run'],'i':i,'s':x},open(W+'out/us_%d.json'%i,'w'));X.append(o('%s%d'%(su,i),'us_%d.json'%i))
-    json.dump({'run':u['run'],'an':u['an'],'made':u['made'],'parts':len(P),'slot':su},open(W+'out/usmeta_%s.json'%su,'w'));C+=[X[i:i+4] for i in range(0,len(X),4)];end.append(o('meta','usmeta_%s.json'%su))
+    json.dump({'run':u['run'],'an':u['an'],'made':u['made'],'done':in_(),'parts':len(P),'slot':su},open(W+'out/usmeta_%s.json'%su,'w'));C+=[X[i:i+4] for i in range(0,len(X),4)];end.append(o('meta','usmeta_%s.json'%su))
     try: # the detailed US maps of this run, as files beside the page: the runs of the last 3 days, and the 3-mile maps for the last two
         i_='%s'%u['made'][:16].translate(str.maketrans('','','-:T'));os.makedirs(W+'out/old',exist_ok=True);open(W+'out/old/us_%s.json'%i_,'w').write(t);RR=[]
         for a in'wme':
@@ -407,7 +407,7 @@ def uswrites(f,g): # what the US machine saves. f, g: saved answers of db_list o
             if p and all(z.get('made')==m['made'] for z in p) and -3<=(dt.datetime.strptime(u['an'][:19],'%Y-%m-%dT%H:%M:%S')-dt.datetime.strptime(m['t0'][:19],'%Y-%m-%dT%H:%M:%S')).total_seconds()/3600<=6:RR.append(json.loads(''.join(z['s'] for z in p)))
         files=[{'as':'old/us_%s.json'%i_,'path':W+'out/old/us_%s.json'%i_}]
         if RR:json.dump(RR,open(W+'out/old/r_%s.json'%i_,'w'),separators=(',',':'));files.append({'as':'old/r_%s.json'%i_,'path':W+'out/old/r_%s.json'%i_})
-        I=[x for x in ((U.get('uruns') or {}).get('data') or {}).get('runs',[]) if x['id']!=i_]+[{'id':i_,'an':u['an'],'run':u['run'],'made':u['made'],'r':int(bool(RR))}];rm=['old/us_%s.json'%x['id'] for x in I[:-18]]+['old/r_%s.json'%x['id'] for x in I[:-2] if x.get('r')];I=I[-18:]
+        I=[x for x in ((U.get('uruns') or {}).get('data') or {}).get('runs',[]) if x['id']!=i_]+[{'id':i_,'an':u['an'],'run':u['run'],'made':u['made'],'done':in_(),'r':int(bool(RR))}];rm=['old/us_%s.json'%x['id'] for x in I[:-18]]+['old/r_%s.json'%x['id'] for x in I[:-2] if x.get('r')];I=I[-18:]
         for x in I[:-2]:x['r']=0
         json.dump({'runs':I},open(W+'out/uruns.json','w'));end.append(o('uruns','uruns.json'));print('PAGE FILES files:',json.dumps(files),'remove:',json.dumps(rm))
     except Exception as x:print('NOTE detailed maps of this run not kept:',repr(x)[:200])
@@ -432,7 +432,7 @@ def longwrites(f): # the two weeks, saved after the rest. f: saved answer of db_
             try:d=json.loads(l)
             except Exception:continue
             if 'id' in d:V[d['id']]=d
-    l=json.load(open(W+'out/longmeta.json'));sl='b' if ((V.get('long') or {}).get('data') or {}).get('slot')=='a' else 'a';p=(V.get('long') or {}).get('data') or {};json.dump({**l,'slot':sl,**({'prev':{k:p[k] for k in('run','made','mparts','n','days','slot') if k in p}} if p.get('slot') else {})},open(W+'out/longmeta_%s.json'%sl,'w'));e=lambda path,file:{'op':'set','path':'core/'+path,'file_path':W+'out/'+file,**({'ifVersion':V[path]['version']} if path in V else {})}
+    l=json.load(open(W+'out/longmeta.json'));sl='b' if ((V.get('long') or {}).get('data') or {}).get('slot')=='a' else 'a';p=(V.get('long') or {}).get('data') or {};json.dump({**l,'done':in_(),'slot':sl,**({'prev':{k:p[k] for k in('run','made','mparts','n','days','slot') if k in p}} if p.get('slot') else {})},open(W+'out/longmeta_%s.json'%sl,'w'));e=lambda path,file:{'op':'set','path':'core/'+path,'file_path':W+'out/'+file,**({'ifVersion':V[path]['version']} if path in V else {})}
     X=[e('l%s%d'%(sl,i),'long%d.json'%i) for i in range(l['parts'])]+[e('m%s%d'%(sl,i),'longmap%d.json'%i) for i in range(l.get('mparts',0))]
     for i in range(0,len(X),4):print('CALL',i//4+1,json.dumps(X[i:i+4]))
     end=[e('long','longmeta_%s.json'%sl)];old=[]
@@ -440,6 +440,7 @@ def longwrites(f): # the two weeks, saved after the rest. f: saved answer of db_
         r=json.load(open(W+'out/longkeep.json'));I={'runs':[],'seen':[],**((V.get('lruns') or {}).get('data') or {})};R=[x for x in I['runs'] if x['id']!=r['id']]+[r];gone,I['runs']=thin(R,4/6,9,1);json.dump(I,open(W+'out/lruns_%s.json'%sl,'w'));K=[{'op':'set','path':'arch/L%s_%d'%(r['id'],i),'file_path':W+'out/longkeep%d.json'%i} for i in range(r['parts'])];[print('CALL',10+i//4,json.dumps(K[i:i+4])) for i in range(0,len(K),4)];end.append(e('lruns','lruns_%s.json'%sl));old=[{'op':'delete','path':'arch/L%s_%d'%(x['id'],i),'ifVersion':1} for x in gone for i in range(x['parts'])]
     print('LAST CALL',json.dumps(end))
     if old:print('THEN, with db_write, ops:',json.dumps(old))
+in_=lambda:dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ') # when a run is in: the page tells from it how long runs take
 OBSDAYS=30;SEEN=70 # maps of what happened: 35 days
 if __name__=='__main__':
     if sys.argv[1:2] in(['writes'],['longwrites'],['uswrites']): # what they list also goes to GitHub, see github.py

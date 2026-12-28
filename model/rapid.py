@@ -425,7 +425,7 @@ def writes(fn): # fn: saved answer of db_list on the page's collection "us". Pri
     old=(U.get('rmeta_'+A) or {}).get('data') or {};sl='b' if old.get('slot')=='a' else 'a';t=open(W+'out/rapid_%s.json'%A).read();D=json.loads(t);P=[t[i:i+228000] for i in range(0,len(t),228000)];o=lambda p,f:{'op':'set','path':'us/'+p,'file_path':W+'out/'+f,**({'ifVersion':U[p]['version']} if p in U else {})};X=[]
     for i,p in enumerate(P):n='r_%s_%s%d'%(A,sl,i);json.dump({'made':D['made'],'i':i,'s':p},open(W+'out/'+n+'.json','w'));X.append(o(n,n+'.json'))
     for i in range(0,len(X),4):print('CALL',i//4+1,json.dumps(X[i:i+4]))
-    json.dump({'area':A,'t0':D['t0'],'made':D['made'],'parts':len(P),'slot':sl},open(W+'out/rmeta_%s.json'%A,'w'));print('LAST CALL',json.dumps([o('rmeta_'+A,'rmeta_%s.json'%A)]))
+    json.dump({'area':A,'t0':D['t0'],'made':D['made'],'done':dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'parts':len(P),'slot':sl},open(W+'out/rmeta_%s.json'%A,'w'));print('LAST CALL',json.dumps([o('rmeta_'+A,'rmeta_%s.json'%A)]))
 if __name__=='__main__':
     if len(sys.argv)>2 and sys.argv[1]=='writes':
         try:import github;print=github.tee
