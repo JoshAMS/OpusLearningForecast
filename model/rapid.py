@@ -356,6 +356,10 @@ def main():
     if on:env.update({k:'%.5g'%(USV[k]*x) for k,x in LS.items() if k in USV})
     say('LESSON of the world run',('used this hour ' if on else 'not used this hour ')+str(LS) if LS else 'none yet','|',mem.les.get('is'),'gain %s %% from %s comparisons, z %s'%(mem.les.get('gain'),mem.les.get('n'),mem.les.get('z')))
     if T%3==1 and S<=-1:env['SAVE']='-1=%s,'%(W+'sm.raw')+env['SAVE']
+    up=None
+    if not os.environ.get('NOALOFT'):
+        try:import aloft;up=aloft.profiles(T,CD+'/aloft',(now-H0).total_seconds()/3600,say)
+        except Exception as e:say('NOTE winds aloft not used:',repr(e)[:160])
     f=None;S0=S
     for k_ in range(3): # a run that breaks off is tried again: first with shorter time steps, then also from the long run instead of its own state
         d_=dt_ if k_==0 else {60.:40.,45.:30.}.get(dt_,30.)
@@ -364,7 +368,7 @@ def main():
             env.pop('INIT',None);S=min(max(max([h for h in E if h<=-3] or [min(E)]),-6),-2);env['DUMP0']=str(max(S,-2));env['SAVE']=','.join(x for x in env['SAVE'].split(',') if float(x.split('=')[0])>=S)
         try:
             if os.environ.get('BREAK') and k_<int(os.environ['BREAK']):raise RuntimeError('broken on purpose, for a test')
-            g=us.run(E,T,[MT],hours=HR,cache=CD,log=say,env=env,start=S,nudge=True,radar=True,dt_=d_)
+            g=us.run(E,T,[MT],hours=HR,balloons=up,cache=CD,log=say,env=env,start=S,nudge=True,radar=True,dt_=d_)
         except Exception as e:say('REPAIR the run did not work:',repr(e)[:200]);continue
         if f is None or (g['stopped'] or 99)>=(f['stopped'] or 99):f=g
         if not g['stopped']:break
