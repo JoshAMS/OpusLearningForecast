@@ -10,8 +10,7 @@ SC={'P':(935,1065),'T':(-60,48),'U':(-50,38)};GR=[(1,2),(3,4),(5,7),(8,10),(11,1
 enc=lambda a:base64.b64encode(a.astype(np.float16).tobytes()).decode();dec=lambda s:np.frombuffer(base64.b64decode(s),np.float16).reshape(36,72).astype(float)
 grp=lambda n:next(i for i,(a,b) in enumerate(GR) if a<=n<=b)
 def fetch(): # names only; files come when they are read
-    if not os.path.isdir(G+'/.git'):
-        os.makedirs(G,exist_ok=True);git('init','-q');git('remote','add','origin',github.URL);git('config','remote.origin.promisor','true');git('config','remote.origin.partialclonefilter','blob:none');git('config','user.name','OLF');git('config','user.email','noreply@anthropic.com')
+    github.start()
     git('fetch','-q','--depth','1','--filter=blob:none','origin','+refs/heads/%s:%s'%(AR,REF),t=120);return git('ls-tree','-r','--name-only',REF).split('\n')
 read=lambda n:json.loads(git('cat-file','blob',REF+':'+n))
 def old(names):

@@ -86,6 +86,10 @@ O.freshCore=async db=>{const D=await O.fetchCore(db);if(!D)return false;await O.
 // OLF US, saved the same way under us/
 O.freshUs=async db=>{const m=await db.doc('us/meta').get();if(!m.exists)return false;const M=m.data(),n=M.parts,r=Date.parse(M.an),U=O.u;if(!(n>0&&n<60)||!/^[ab]$/.test(M.slot)||!isFinite(r)||(r+48*36e5)<Date.now()||r-O.start<-48*36e5||U&&!(r>U.an||r===U.an&&(Date.parse(M.made)||0)>U.made+6e4))return false;
   const P=await Promise.all(Array.from({length:n},(_,i)=>db.doc('us/'+M.slot+i).get()));if(P.some(p=>!p.exists||p.data().run!==M.run))return false;const D=JSON.parse(P.map(p=>p.data().s).join(''));if(D.an!==M.an)return false;await O.setUs({made:M.made,...D});return true};
+// Alaska at 6 miles: files beside the page, listed in us/ak. The one that belongs to the US run, or the newest one not much older
+O.pickAk=async(db,an)=>{const s=await db.doc('us/ak').get(),L=(s.exists&&Array.isArray(s.data().runs)?s.data().runs:[]).filter(x=>/^\d{10,14}$/.test(x.id)&&Math.abs(Date.parse(x.an)-an)<=6*36e5).sort((a,b)=>Math.abs(Date.parse(a.an)-an)-Math.abs(Date.parse(b.an)-an)||Date.parse(b.made)-Date.parse(a.made));return L[0]||null};
+O.readAk=async x=>{const q=await fetch('old/ak_'+x.id+'.json');if(!q.ok)throw Error('no maps of Alaska');const M=await O.mkUs(await q.json());M.id=x.id;return M};
+O.freshAk=async db=>{if(!O.u)return false;const x=await O.pickAk(db,O.u.an);if(!x){if(O.ak&&Math.abs(O.ak.an-O.u.an)>6*36e5){O.ak=null;O.rev=(O.rev||0)+1}return false}if(O.ak?.id===x.id)return false;O.ak=await O.readAk(x);O.rev=(O.rev||0)+1;return true};
 // newer HRRR runs are saved in two halves, because one record has a size limit
 O.freshHrrr=async db=>{const[a,b]=await Promise.all(['a','b'].map(x=>db.doc('hrrr/'+x).get())),D=[a,b].filter(x=>x.exists).map(x=>x.data()).sort((x,y)=>Date.parse(y.run)-Date.parse(x.run));if(!D.length||O.hrrr&&Date.parse(D[0].run)<=O.hrrr.run)return false;const L=D.filter(d=>d.run===D[0].run);if(L.length<2)return false;await O.setHrrr({...L[0],f:{...L[0].f,...L[1].f}});return true};
 /* ---- HRRR model radar, carried along the wind between its hourly pictures ---- */

@@ -5,7 +5,8 @@ import numpy as np,os,subprocess,json,base64,io,datetime as dt,urllib.request,cv
 from scipy.ndimage import map_coordinates,gaussian_filter
 W=os.path.dirname(os.path.abspath(__file__))+'/';USR=os.environ.get('USRES','6');NX,NY,L=(640,400,30) if USR=='6' else (320,200,30);DX=9656. if USR=='6' else 19312.;OI,OJ=0,0;LON0,LAT0,P1,P2=-97.,38.2,np.radians(30.),np.radians(50.);RE=6.371e6;H0=dt.datetime(1970,1,1);M9=-9999.
 BOXC=os.environ.get('BOXC') # 'lat,lon': the same model in a box around a storm anywhere in the world
-if BOXC:LAT0,LON0=[float(v) for v in BOXC.split(',')];NX=NY=int(os.environ.get('BOXN','216'));_c=max(abs(LAT0),14.)*(1 if LAT0>=0 else -1);P1,P2=np.radians(_c-8),np.radians(_c+8);USR='6'
+BOXF=os.environ.get('BOXF') # a file with the ground of the box, if it has one of its own
+if BOXC:LAT0,LON0=[float(v) for v in BOXC.split(',')];NX,NY=[int(v) for v in (os.environ.get('BOXN','216')+'x'+os.environ.get('BOXN','216')).split('x')[:2]];_c=max(abs(LAT0),14.)*(1 if LAT0>=0 else -1);P1,P2=np.radians(_c-8),np.radians(_c+8);USR='6'
 BOX=[-128,22,-64,52];BW,BH=320,180 # the page's map: 0.2 by 0.167 degree
 N3=(1008,640);AREAS={'all':(0,0,1008,640),'w':(0,0,376,640),'m':(296,0,416,640),'e':(632,0,376,640),'test':(700,220,192,160)} # OLF-Rapid: the lower 48 at 3 miles, in three strips that overlap by 80 cells, one machine each. x0, y0, width, height on the common 3-mile grid
 AREA=os.environ.get('AREA','all');AREAS.update(json.loads(os.environ.get('AREAS3','{}'))) # AREAS3: other strips, for trials
@@ -36,11 +37,11 @@ def binary():
         fn=W+'us3r_%dx%d'%(NX,NY)
         if not os.path.exists(fn) or os.path.getmtime(fn)<os.path.getmtime(W+'us.c'):subprocess.run(['gcc','-w','-O3','-march=native','-mprefer-vector-width=512','-ffast-math','-fno-strict-aliasing','-fopenmp','-DNX=%d'%NX,'-DNY=%d'%NY,'-DL=%d'%L,W+'us.c','-o',fn,'-lm'],check=True)
         return fn
-    if not os.path.exists(W+'us'+USR+('b%d'%NX if BOXC else '')) or os.path.getmtime(W+'us'+USR+('b%d'%NX if BOXC else ''))<os.path.getmtime(W+'us.c'):subprocess.run(['gcc','-w','-O3','-march=native','-mprefer-vector-width=512','-ffast-math','-fno-strict-aliasing','-fopenmp','-DNX=%d'%NX,'-DNY=%d'%NY,'-DL=%d'%L,W+'us.c','-o',W+'us'+USR+('b%d'%NX if BOXC else ''),'-lm'],check=True)
-    return W+'us'+USR+('b%d'%NX if BOXC else '')
+    if not os.path.exists(W+'us'+USR+('b%dx%d'%(NX,NY) if BOXC else '')) or os.path.getmtime(W+'us'+USR+('b%dx%d'%(NX,NY) if BOXC else ''))<os.path.getmtime(W+'us.c'):subprocess.run(['gcc','-w','-O3','-march=native','-mprefer-vector-width=512','-ffast-math','-fno-strict-aliasing','-fopenmp','-DNX=%d'%NX,'-DNY=%d'%NY,'-DL=%d'%L,W+'us.c','-o',W+'us'+USR+('b%dx%d'%(NX,NY) if BOXC else ''),'-lm'],check=True)
+    return W+'us'+USR+('b%dx%d'%(NX,NY) if BOXC else '')
 def fixed():
-    if BOXC:return boxfixed()
-    z=np.load(io.BytesIO(base64.b64decode(open(W+{'6':'us6_fixed.b64','3':'us3_fixed.b64'}.get(USR,'us_fixed.b64')).read())));z={k:z[k] for k in z}
+    if BOXC and not BOXF:return boxfixed()
+    z=np.load(io.BytesIO(base64.b64decode(open(W+BOXF if BOXC else W+{'6':'us6_fixed.b64','3':'us3_fixed.b64'}.get(USR,'us_fixed.b64')).read())));z={k:z[k] for k in z}
     if USR=='3':z={k:v[OJ:OJ+NY,OI:OI+NX] for k,v in z.items()}
     f=lambda k,a,b:z[k].astype(float)/255*(b-a)+a;return {'z':z['z'].astype(float),'land':f('land',0,1),'z0':np.exp(f('lz0',-10,2)),'veg':f('veg',0,100),'sd':z['sd'].astype(float)}
 def surface(t0,cache=None): # sea and lake temperature, ice and snow cover: daily products of observations, carried in the newest GFS files. Any of the last cycles will do.

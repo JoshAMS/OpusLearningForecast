@@ -171,7 +171,7 @@ def main():
     cnt['sat']=sum(int(o.sum()) for v,o in da.swath(TH).values());say('cycle took %.0f s'%(time.time()-t1));p=slp(an);m=np.abs(LA)<75;assert 890<p[m].min() and p[m].max()<1100,('pressure out of range',p[m].min(),p[m].max())
     # ---- the fine US model first: what it sees over the United States now goes into the global start ----
     first=None
-    if not os.environ.get('NOFIRST') and (PART!='long' or __import__('glob').glob(W+'rhand_?.json')): # the two weeks take the picture of Rapid, or do without
+    if not os.environ.get('NOFIRST') and PART!='alaska' and (PART!='long' or __import__('glob').glob(W+'rhand_?.json')): # the two weeks take the picture of Rapid, or do without
         try:
             import us;tu=time.time();f4=lambda s:{k:v.astype(np.float32) for k,v in s.items()};X0={h:f4(snap[TH+h]) for h in(-6,-3,0) if TH+h in snap}
             if len(X0)<2:raise RuntimeError('too few analyses')
@@ -185,6 +185,14 @@ def main():
             a2=us.into(an,m,share=float(os.environ.get('SHARE',.35)),log=say);assert np.isfinite(a2['T']).all() and np.abs(a2['T']-an['T']).max()<8;an=a2;inc={k:an[k]-bg[k] for k in('u','v','T','q','lnps','ts')};snap[TH]={k:v.astype(np.float32) for k,v in an.items()};first=1;say('US first %.0f s'%(time.time()-tu))
         except Exception as e:warn.append('fine US picture not put into the global start: '+repr(e)[:160])
         m=X0=a2=None
+    # ---- the same with what the 6-mile run of Alaska saw: storms that reach the lower 48 days later often start there ----
+    if PART!='alaska' and not os.environ.get('NOALASKA'):
+        try:
+            import alaska;m=alaska.now_picture(TH,log=say)
+            if m is not None:
+                a2=alaska.grid().into(an,m,share=float(os.environ.get('SHARE',.35)),log=lambda *a:say('Alaska:',*a));assert np.isfinite(a2['T']).all() and np.abs(a2['T']-an['T']).max()<8;an=a2;inc={k:an[k]-bg[k] for k in('u','v','T','q','lnps','ts')};snap[TH]={k:v.astype(np.float32) for k,v in an.items()}
+        except Exception as e:warn.append('the picture of Alaska was not used: '+repr(e)[:160])
+        m=a2=None
     # ---- tropical cyclones: put in at their reported place and strength ----
     TS=None
     try:
@@ -197,7 +205,7 @@ def main():
     # ---- forecast, with what the observations have taught the physics so far ----
     mem.runs+=1;taught=mem.phys['n']>=4;TC=mem.climate(TCL) if taught else TCL
     if cnt['balloons']>100 and TH-old['h']<=40:mem.physnote(inct)
-    H1=45 if PART=='us' else B0+108-TH-3;tf=time.time();import pickle,gc
+    U6=PART in('us','alaska');H1=45 if U6 else B0+108-TH-3;tf=time.time();import pickle,gc
     pk=oc.Shelf('an');pk['a']=an;pk['i']={'x':inct}
     if taught and PART=='world' and TH%12==3:pk['c']=C;pk['n']=inc # for the test without the lesson, after the big run
     C=dict(C);inc=dict(inc);an=inct=bg=None;SND=HUM=None;da.SAT.clear() if 0 else None;gc.collect();rss=lambda:int(open('/proc/self/statm').read().split()[1])//256;m0=rss();__import__('ctypes').CDLL('libc.so.6').malloc_trim(0);say('memory before the big run',m0,rss(),'MB')
@@ -208,15 +216,15 @@ def main():
     if os.environ.get('COARSE') or PART!='world':run(C,TC,EH(t),4.5+H1,'fc',3,inc=inc,off=4.5)
     else:oc.run_hi(C,np.asarray(TC,np.float32),EH(t),4.5+H1,'fc',3,inc=inc,off=4.5,free=True)
     C=inc=None;an=pk['a'];inct=pk['i']['x'];fr=lambda k:load(W+'fc_%03d.bin'%(B0+(k-2)*6-TH-3)) if k>2 else (snap.get(B0-12+6*k) or snap[min(snap)] if snap else an) if k<2 else snap.get(B0) or an # one at a time: all together would need 2 GB
-    for k in(10,20) if PART!='us' else (0,):
-        x=fr(k) if PART!='us' else load(W+'fc_045.bin');assert np.isfinite(x['T']).all() and np.hypot(x['u'],x['v']).max()<170,'forecast ran away'
+    for k in(10,20) if not U6 else (0,):
+        x=fr(k) if not U6 else load(W+'fc_045.bin');assert np.isfinite(x['T']).all() and np.hypot(x['u'],x['v']).max()<170,'forecast ran away'
     say('forecast took %.0f s'%(time.time()-tf))
     TK=old.get('tc');TO=None
     if TS is not None:
-        try:tt=time.time();TO,TK=tropics.forecast(TS,an,lambda h:load(W+'fc_%03d.bin'%(h-TH-3)),TH,B0+108 if PART!='us' else TH+48,oc,NOW.strftime('%Y-%m-%dT%H:%M:%SZ'),iso(B0),TK,say);say('storms followed: %d, %.0f s'%(len(TS),time.time()-tt))
+        try:tt=time.time();TO,TK=tropics.forecast(TS,an,lambda h:load(W+'fc_%03d.bin'%(h-TH-3)),TH,B0+108 if not U6 else TH+48,oc,NOW.strftime('%Y-%m-%dT%H:%M:%SZ'),iso(B0),TK,say);say('storms followed: %d, %.0f s'%(len(TS),time.time()-tt))
         except Exception as e:warn.append('tropical cyclones not followed: '+repr(e)[:200])
     J=lin=None
-    if PART!='us':
+    if not U6:
         # ---- pictures for the pages ----
         def J(a,q,size=None):a=np.clip(np.rint(a),0,255).astype(np.uint8);a=cv2.resize(a,size,interpolation=cv2.INTER_AREA) if size else a;return 'data:image/jpeg;base64,'+base64.b64encode(cv2.imencode('.jpg',a,[cv2.IMWRITE_JPEG_QUALITY,q])[1]).decode()
         lin=lambda x,a,b:(x-a)/(b-a)*255;enc=lambda R:np.where(R>.036,np.maximum(np.where(R>.036,np.log(np.maximum(R,.036)/.036)/np.log(300)*255,0),8),0);fac=mem.rainfac();CR={};D={'run':iso(B0),'an':iso(TH),'T':[],'U':[],'P':[],'R':[],'Z':[],'H':[]};prev=0;F={};dn=lambda x:learn.down(x,1) # kept for the later checks on the 90-mile grid
@@ -268,6 +276,10 @@ def main():
     else:
         for f in glob.glob(OUT+'*'):os.remove(f)
     # ---- the 12-mile US model, inside this forecast, for the first 48 hours ----
+    if PART=='alaska':
+        import alaska;snap[TH]={k:v.astype(np.float32) for k,v in an.items()};old_=C=x=nx=None
+        alaska.keep(an,TH,TC,EH(TH))
+        alaska.run(alaska.States(snap,TH,lambda n:load(W+'fc_%03d.bin'%n)),TH,[MT,tab],bal,CD,OUT,iso(B0),iso(TH),NOW.strftime('%Y-%m-%dT%H:%M:%SZ'),say)
     if PART=='us':
         try:
             import us;tu=time.time();fl=lambda s:{k:v.astype(np.float32) for k,v in s.items()}
@@ -425,6 +437,14 @@ def uswrites(f,g): # what the US machine saves. f, g: saved answers of db_list o
     for i,c in enumerate(C):print('CALL',i+1,json.dumps(c))
     print('LAST CALL',json.dumps(end))
     if old:print('THEN, with db_write, ops:',json.dumps(old))
+def akwrites(g): # what the Alaska machine saves: its maps as a file beside the page (the runs of three days), and their list. g: saved answer of db_list on "us"
+    U={}
+    for l in open(g) if g!='none' else []:
+        try:d=json.loads(l);U[d['id']]=d
+        except Exception:pass
+    t=open(W+'out/ak.json').read();u=json.loads(t);i_=u['made'][:16].translate(str.maketrans('','','-:T'));os.makedirs(W+'out/old',exist_ok=True);open(W+'out/old/ak_%s.json'%i_,'w').write(t)
+    I=[x for x in ((U.get('ak') or {}).get('data') or {}).get('runs',[]) if x['id']!=i_]+[{'id':i_,'an':u['an'],'run':u['run'],'made':u['made'],'done':in_()}];rm=['old/ak_%s.json'%x['id'] for x in I[:-18]];json.dump({'runs':I[-18:]},open(W+'out/akruns.json','w'))
+    print('PAGE FILES files:',json.dumps([{'as':'old/ak_%s.json'%i_,'path':W+'out/old/ak_%s.json'%i_}]),'remove:',json.dumps(rm));print('LAST CALL',json.dumps([{'op':'set','path':'us/ak','file_path':W+'out/akruns.json',**({'ifVersion':U['ak']['version']} if 'ak' in U else {})}]))
 def longwrites(f): # the two weeks, saved after the rest. f: saved answer of db_list on "core", listed again now
     V={}
     if f!='none':
@@ -443,10 +463,11 @@ def longwrites(f): # the two weeks, saved after the rest. f: saved answer of db_
 in_=lambda:dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ') # when a run is in: the page tells from it how long runs take
 OBSDAYS=30;SEEN=70 # maps of what happened: 35 days
 if __name__=='__main__':
-    if sys.argv[1:2] in(['writes'],['longwrites'],['uswrites']): # what they list also goes to GitHub, see github.py
+    if sys.argv[1:2] in(['writes'],['longwrites'],['uswrites'],['akwrites']): # what they list also goes to GitHub, see github.py
         try:import github;print=github.tee
         except Exception as e:print('NOTE no github.py:',repr(e)[:80])
     if sys.argv[1:2]==['writes']:writes(*sys.argv[2:5])
     elif sys.argv[1:2]==['longwrites']:longwrites(sys.argv[2])
     elif sys.argv[1:2]==['uswrites']:uswrites(*sys.argv[2:4])
+    elif sys.argv[1:2]==['akwrites']:akwrites(sys.argv[2])
     else:main()
