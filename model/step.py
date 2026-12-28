@@ -452,7 +452,7 @@ def longwrites(f): # the two weeks, saved after the rest. f: saved answer of db_
             try:d=json.loads(l)
             except Exception:continue
             if 'id' in d:V[d['id']]=d
-    l=json.load(open(W+'out/longmeta.json'));sl='b' if ((V.get('long') or {}).get('data') or {}).get('slot')=='a' else 'a';p=(V.get('long') or {}).get('data') or {};json.dump({**l,'done':in_(),'slot':sl,**({'prev':{k:p[k] for k in('run','made','mparts','n','days','slot') if k in p}} if p.get('slot') else {})},open(W+'out/longmeta_%s.json'%sl,'w'));e=lambda path,file:{'op':'set','path':'core/'+path,'file_path':W+'out/'+file,**({'ifVersion':V[path]['version']} if path in V else {})}
+    l=json.load(open(W+'out/longmeta.json'));sl='b' if ((V.get('long') or {}).get('data') or {}).get('slot')=='a' else 'a';p=(V.get('long') or {}).get('data') or {};json.dump({**l,'done':in_(),'slot':sl,**({'prev':{k:p[k] for k in('run','made','parts','mparts','n','days','slot') if k in p}} if p.get('slot') else {})},open(W+'out/longmeta_%s.json'%sl,'w'));e=lambda path,file:{'op':'set','path':'core/'+path,'file_path':W+'out/'+file,**({'ifVersion':V[path]['version']} if path in V else {})}
     X=[e('l%s%d'%(sl,i),'long%d.json'%i) for i in range(l['parts'])]+[e('m%s%d'%(sl,i),'longmap%d.json'%i) for i in range(l.get('mparts',0))]
     for i in range(0,len(X),4):print('CALL',i//4+1,json.dumps(X[i:i+4]))
     end=[e('long','longmeta_%s.json'%sl)];old=[]
