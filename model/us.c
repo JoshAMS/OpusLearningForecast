@@ -134,7 +134,7 @@ static void tri(int kt,float (*a)[NX],float (*b)[NX],float (*c)[NX],float (*x)[N
   for(int k=kt+1;k<L;k++)S_ FI{float d=1/(b[k][i]-a[k][i]*e[k-1][i]);e[k][i]=c[k][i]*d;x[k][i]=(x[k][i]-a[k][i]*x[k-1][i])*d;}for(int k=L-2;k>=kt;k--)S_ FI x[k][i]-=e[k][i]*x[k+1][i];}
 static float P_SKIN=12,P_CZIL=.1,P_TAIL=8,P_LAM=150,P_AUT=1,P_RS=1,P_CU=1;
 /* radar: in the hours before the start the rain that fell is known. Where the model rains less than the radar saw, the column is moistened and warmed as rain would; where it rains and the radar saw none, its cloud is dried out */
-static float (*rad_)[NY][NX],(*rnow)[NX],(*aloft)[NX],(*noecho)[NX],(*etop)[NX],(*dries)[NX],rwt=1,*slot_;static int nrad,nslot;static float rtail=0; /* hours after the start with radar */static A2 rmod;static float P_RAD=1,P_VIR=1,P_SLOT=1,P_EVA=.7f,P_EVR=.3f,P_HEAT=.5f,P_WET=1200;
+static float (*rad_)[NY][NX],(*rnow)[NX],(*aloft)[NX],(*noecho)[NX],(*etop)[NX],(*dries)[NX],rwt=1,*slot_;static int nrad,nslot;static float rtail=0; /* hours after the start with radar */static A2 rmod,dewm,rwas;static float P_DEW=1;static float P_RAD=1,P_VIR=1,P_SLOT=1,P_EVA=.7f,P_EVR=.3f,P_HEAT=.5f,P_WET=1200;
 /* with the radar pictures (echo.py) three kinds of "no rain at the ground" are told apart:
    echo aloft, dry below (rain or snow that dries up on its way down): the cloud up there is real and stays or is moistened, up to the top of the echo; rain that the model brings down anyway is dried up in the air under it
    no echo at all (dry slot, clear air): the model's rain and snow go, also those aloft that never reach its ground, and the air that made them is dried a little
@@ -175,11 +175,14 @@ static void physrow(int j,float d,int cu){
     float cm=cn*fm,chh=chn*fh,r=rho[k1][i],ga=r*chh*w;/* kg/m2/s */
     if(sol){float dry=la>.5f?1.f:0.f,sun=gsw[j][i]*cosz(lat[j][i],lon[j][i],hourUTC),alb=wet[j][i],swn=sun*(1-alb),q1=qv[j][k1][i];
       float lam=la>.5f?(sn>.4f?CLIP(28/swe[j][i],.8f,7.f):P_SKIN*(1+z0m[j][i]*1.5f)):6.f,rs=P_RS*(dry*(1-sn)*(sun>50?90.f/MAX(veg[j][i]*.01f,.15f)/MIN(1.f,MAX(.15f,(Ts[j][i]-268)/25)):600.f));be=q0>q1?1/(1+rs*chh*w):1;
+      /* dew, frost and wet ground after rain (mm of water): it evaporates freely, before anything has to come through leaves and soil. Without it the air stays too dry on mornings after a damp night */
+      float wf=0;if(la>.5f&&P_DEW>0){if(dewm[j][i]<0){dewm[j][i]=.15f*CLIP((q1/qsm(t1,psr[i])-.8f)/.15f,0.f,1.f);rwas[j][i]=rain[j][i];}dewm[j][i]=MIN(dewm[j][i]+MAX(rain[j][i]-rwas[j][i],0.f),1.5f*P_DEW);rwas[j][i]=rain[j][i];if(q0>q1){wf=MIN(dewm[j][i]/.15f,1.f);be=wf+(1-wf)*be;}}
       float g1=lam,t=ts;for(int it=0;it<2;it++){float q_=qsm(t,psr[i]),dq=q_*(t>273.15f?4303.f/((t-29.65f)*(t-29.65f))*1.0f:6148.f/((t-.55f)*(t-.55f))*1.f),Lh=sn>.4f?LV+LF:LV,f=swn+.98f*(glw[j][i]-SIG*t*t*t*t)-ga*CP*(t-t1)-ga*be*Lh*(q_-q1)-g1*(t-Tg1[j][i]),fp=3.92f*SIG*t*t*t+ga*CP+ga*be*Lh*dq+g1;t+=CLIP(f/fp,-8.f,8.f);}
       if(sn>.4f&&t>273.15f){float me=(3.92f*SIG*2.04e7f+ga*CP+g1)*(t-273.15f);swe[j][i]=MAX(swe[j][i]-me*d/LF*(sn),0.f);t=273.15f;}
       Ts[j][i]=t;float gf=g1*(t-Tg1[j][i]),kk=sn>.4f?2.0f:7.f;/* soil layers of 7, 21 and 72 cm; snow cover slows the exchange */
       if(la>.5f){float C=2.2e6f,f1=kk*(Tg1[j][i]-Tg2[j][i]),f2=2.4f*(Tg2[j][i]-Tg3[j][i]),f3=1.0f*(Tg3[j][i]-tdeep[j][i]);float fz=(Tg1[j][i]>271&&Tg1[j][i]<273.5f)?6.f:1.f;/* water in the soil freezes and thaws */Tg1[j][i]+=(gf-f1)*d/(C*.07f*fz);Tg2[j][i]+=(f1-f2)*d/(C*.21f);Tg3[j][i]+=(f2-f3)*d/(C*.72f);}
-      else Tg1[j][i]+=(gf-1.5f*(Tg1[j][i]-271.4f))*d/(2e6f*.3f);ts=t;q0=qsm(t,psr[i]);}
+      else Tg1[j][i]+=(gf-1.5f*(Tg1[j][i]-271.4f))*d/(2e6f*.3f);ts=t;q0=qsm(t,psr[i]);
+      if(la>.5f&&P_DEW>0){float e=ga*be*(q0-q1)*d;dewm[j][i]=MAX(dewm[j][i]-(e>0?e*wf/MAX(be,1e-3f):e),0.f);}}
     cdm[i]=r*cm*w;cdh[i]=ga;H[i]=ga*(ts-t1);E[i]=ga*be*(q0-qv[j][k1][i]);us_[i]=w*sqrtf(cm);a[0][i]=ts;a[1][i]=be*ga;a[2][i]=q0;
     /* screen level, from the same profile */
     float ust=MAX(us_[i],.02f),tst=(t1-ts)*chh*w/ust,il=.4f*GR*tst/(tv1*ust*ust);il=CLIP(il,-.2f,.5f);
@@ -309,7 +312,7 @@ PAR for(int i=0;i<n;i++){ok[i]=1;for(int f=0;f<nf;f++){float dv=d[f*n+i];if(!(fa
   double mean=0;for(int i=0;i<m;i++)mean+=E[i];printf(" %s %d/%d miss %.2f mean %+.2f;",nm,nk,n,sqrt(rms/MAX(nk,1)),mean/MAX(m,1));oi(m,x,y,z,sea,er,E,nf,Lk,hz,out);free(s);free(ok);free(D);free(X);free(N);free(E);free(to);}
 static float P_LT=90,P_LP=260;
 /* wind corrections from single places pile air up here and thin it out there, which sends pressure waves through the run. Only the part that turns is kept: U = U - grad(chi), chi worked out on cells of 8 x 8 */
-static float P_LOWT=10000,P_GEO=0,P_BAL=0; /* tried on 27 December 2026: no gain */
+static float P_LOWT=800,P_GEO=0,P_BAL=0,P_COL=1,P_BERR=.6f; /* tried on 27 and 28 December 2026: P_GEO, P_BAL and TURN no gain */
 static void turning(float (*U)[NX],float (*V)[NX],float (*H)[NX]){enum{Y=NY/8,X=NX/8};static float a[Y][X],b[Y][X],fx[Y][X+1],fy[Y+1][X],c[Y+2][X+2],gx[Y][X],gy[Y][X];
   for(int j=0;j<NY;j++)FI{float e=MIN(MIN(i,NX-1-i),MIN(j,NY-1-j)),w=CLIP((e-4)/36,0.f,1.f);w=w*w*(3-2*w);U[j][i]*=w;V[j][i]*=w;}
   for(int y=0;y<Y;y++)for(int x=0;x<X;x++){float p=0,q=0;for(int j=0;j<8;j++)for(int i=0;i<8;i++){p+=U[8*y+j][8*x+i];q+=V[8*y+j][8*x+i];}a[y][x]=p/64;b[y][x]=q/64;}
@@ -337,7 +340,7 @@ static void assim(double h,int ns){ /* corrections, to be fed in evenly over ns 
         #define MI(X) ((1-w)*(X[j][k-1][i])+w*(X[j][k][i]))
         float T=MI(th)*powf(P*1e-5f,KAP),q0=MI(qv),um=.5f*(MI(u)+((1-w)*u[j][k-1][i+1]+w*u[j][k][i+1])),vm=.5f*(MI(v)+((1-w)*v[j+1][k-1][i]+w*v[j+1][k][i]));
         #define PUT(a_,...) {int t=c[a_];X[a_][0][t]=q->x;X[a_][1][t]=q->y;X[a_][2][t]=0;X[a_][3][t]=0;float V_[]={__VA_ARGS__};X[a_][4][t]=V_[0];d[a_][t]=V_[1];d[a_][t+nbo]=a_==2?V_[2]:0;c[a_]++;}
-        if(HAS(q->d[1][l])&&p0>P+P_LOWT){/* near the ground (100 mb) the many stations know better: what a balloon finds there does not hold for 300 km */PUT(0,.6f,q->d[1][l]-T)if(HAS(q->d[2][l])&&P>25000)PUT(1,.6f,CLIP(qsw(q->d[1][l]-q->d[2][l],P)/qsw(q->d[1][l],P),0.f,1.1f)-q0/qsw(T,P))}if(HAS(q->d[3][l]))PUT(2,HAS(q->d[0][12])?q->d[0][12]:.6f,q->d[3][l]-um,q->d[4][l]-vm)}
+        if(HAS(q->d[1][l])&&p0>P+P_LOWT){/* near the ground (100 mb) the many stations know better: what a balloon finds there does not hold for 300 km */PUT(0,P_BERR,q->d[1][l]-T)if(HAS(q->d[2][l])&&P>25000)PUT(1,P_BERR,CLIP(qsw(q->d[1][l]-q->d[2][l],P)/qsw(q->d[1][l],P),0.f,1.1f)-q0/qsw(T,P))}if(HAS(q->d[3][l]))PUT(2,HAS(q->d[0][12])?q->d[0][12]:P_BERR,q->d[3][l]-um,q->d[4][l]-vm)}
       if(nn<8){for(int q=0;q<3;q++)free(d[q]);continue;}pl[lv]=P;nT[lv]=c[0];used=MAX(used,nn);memset(F[1][lv],0,sizeof(A2));memset(F[0][lv],0,sizeof(A2));memset(o,0,(size_t)2*G2*4);if(l==4)printf(" balloons %d, 500 mb:",nn);
       /* fields are 11 apart; oi wants the values packed */ for(int f=0;f<c[2];f++)d[2][c[2]+f]=d[2][nbo+f];
       FILE*so=stdout;if(l!=4)stdout=fopen("/dev/null","w");one("T",c[0],X[0][0],X[0][1],X[0][2],X[0][3],X[0][4],d[0],1,300,1e9,12,(float*)F[0][lv]);/* where balloons make the air warmer the heights above rise: the wind that goes with that comes first, the measured winds correct what is then left */
@@ -346,7 +349,7 @@ static void assim(double h,int ns){ /* corrections, to be fed in evenly over ns 
         for(int f=0;f<c[2];f++){d[2][f]-=at2(GU,X[2][0][f],X[2][1][f]);d[2][c[2]+f]-=at2(GV,X[2][0][f],X[2][1][f]);}}
       one("wind",c[2],X[2][0],X[2][1],X[2][2],X[2][3],X[2][4],d[2],2,300,1e9,35,o);PAR for(int j=0;j<NY;j++)FI{UM[lv][j][i]=o[(size_t)j*NX+i]+GU[j][i];VM[lv][j][i]=o[G2+(size_t)j*NX+i]+GV[j][i];}if(l<8)one("moisture",c[1],X[1][0],X[1][1],X[1][2],X[1][3],X[1][4],d[1],1,250,1e9,.8,(float*)F[1][lv]);if(l!=4){fclose(stdout);stdout=so;}
       lv++;for(int q=0;q<3;q++)free(d[q]);}
-    if(!getenv("NOTURN")){static A2 HM[11];for(int m=0;m<lv;m++)turning(UM[m],VM[m],HM[m]); /* warmth that fits the new winds (thermal wind), so that they are not thrown out again within hours; less of it where balloons have measured the warmth */
+    if(getenv("TURN")){static A2 HM[11];for(int m=0;m<lv;m++)turning(UM[m],VM[m],HM[m]); /* warmth that fits the new winds (thermal wind), so that they are not thrown out again within hours; less of it where balloons have measured the warmth */
       if(P_BAL>0&&lv>2)for(int m=0;m<lv;m++){int a=MAX(m-1,0),e=MIN(m+1,lv-1);float g=P_BAL*(nT[m]>=8?.3f:1.f)/(R*logf(pl[a]/pl[e]));PAR for(int j=0;j<NY;j++)FI F[0][m][j][i]+=g*(HM[e][j][i]-HM[a][j][i]);}}
     if(lv>2)PAR for(int j=0;j<NY;j++)FK FI{float p=.5f*(A[k]+A[k+1]+(B[k]+B[k+1])*ps[j][i]);int m=1;while(m<lv-1&&pl[m]>p)m++;float w=CLIP(logf(pl[m-1]/p)/logf(pl[m-1]/pl[m]),0.f,1.f),top=p<1e4f?0:1,lowp=p>pl[0]?expf(-(p-pl[0])/6000):1;/* not much is known below the lowest level */
 #define IV(X) (((1-w)*X[m-1][j][i]+w*X[m][j][i])*top*lowp)
@@ -371,6 +374,11 @@ PAR for(int j=1;j<NY-1;j++)FK for(int i=1;i<NX-1;i++){float p=.5f*(A[k]+A[k+1]+(
 PAR for(int j=1;j<NY-1;j++)for(int i=1;i<NX-1;i++){float P=ps[j][i],z=0,hs=CLIP(.9f*pblh[j][i],160.f,2000.f),dT=CLIP(X[3][j][i],-10.f,10.f),dq=CLIP(X[2][j][i],-4.f,4.f)*1e-3f,e0=powf(P*1e-5f,KAP),done=0;for(int k=L-1;k>L-16;k--){float pb=A[k+1]+B[k+1]*P,pt=A[k]+B[k]*P,p=.5f*(pb+pt),x=powf(p*1e-5f,KAP),t=th[j][k][i]*x,h=(pb-pt)/p*R*t/GR;z+=.5f*h;float r=z/hs,w=r<.8f?1:expf(-(r-.8f)*(r-.8f)*3);
         float have=It[j][k][i];It[j][k][i]+=w*(dT/e0-0*have);Iq[j][k][i]+=w*dq;float wu=expf(-z/MAX(hs,250.f));Iu[j][k][i]+=wu*X[0][j][i];Iv[j][k][i]+=wu*X[1][j][i];z+=.5f*h;(void)done;}
       if(land[j][i]>.5f){Ts[j][i]+=.8f*dT;Tg1[j][i]+=.35f*dT;if(swe[j][i]>8){Ts[j][i]=MIN(Ts[j][i],273.15f);Tg1[j][i]=MIN(Tg1[j][i],273.15f);}}T2[j][i]+=dT;Q2[j][i]=MAX(Q2[j][i]+dq,1e-6f);U10[j][i]+=X[0][j][i];V10[j][i]+=X[1][j][i];}
+  /* the wind corrections must not pile air up: whatever they do in single layers, taken over the whole column they only turn. The stations' pressure says how much air there is */
+  if(P_COL>0){static A2 CU,CV,AU,AV;PAR for(int j=0;j<NY;j++){R1 m;memset(m,0,sizeof m);memset(CU[j],0,sizeof CU[j]);memset(CV[j],0,sizeof CV[j]);FK S_ FI{float d=A[k+1]-A[k]+(B[k+1]-B[k])*ps[j][i];m[i]+=d;CU[j][i]+=d*Iu[j][k][i];CV[j][i]+=d*Iv[j][k][i];}S_ FI{CU[j][i]/=m[i];CV[j][i]/=m[i];}}
+    memcpy(AU,CU,sizeof AU);memcpy(AV,CV,sizeof AV);turning(CU,CV,0);double q=0;PAR for(int j=0;j<NY;j++)FI{AU[j][i]=P_COL*(CU[j][i]-AU[j][i]);AV[j][i]=P_COL*(CV[j][i]-AV[j][i]);}
+    for(int j=40;j<NY-40;j++)for(int i=40;i<NX-40;i++)q+=AU[j][i]*AU[j][i]+AV[j][i]*AV[j][i];printf(" wind that would only pile air up taken out: %.3f m/s\n",sqrt(q/((NX-80.)*(NY-80))));
+    PAR for(int j=0;j<NY;j++)FK FI{Iu[j][k][i]+=AU[j][i];Iv[j][k][i]+=AV[j][i];}}
   float s=1.f/ns;/* wind corrections to the faces, away from the edge */
 PAR for(int j=0;j<NY;j++)FK FI{float e=MIN(MIN(i,NX-1-i),MIN(j,NY-1-j)),w=CLIP((e-4)/8,0.f,1.f)*s;It[j][k][i]*=w;Iq[j][k][i]*=w;Iu[j][k][i]*=w;Iv[j][k][i]*=w;if(!k)Ip[j][i]*=w;}
   for(int q=0;q<8;q++)free(b[q]);}
@@ -487,7 +495,8 @@ static void keepfed(const char*fn,int ns){A3*X[]={u,v,th,qv};float*b=al(4*sizeof
 static void state_at(double t){float w=CLIP((t-gtimes[b0])/(gtimes[b0+1]-gtimes[b0]),0.,1.);PAR for(int j=0;j<NY;j++){FK for(int i=0;i<NX;i++){u[j][k][i]=(1-w)*Bu[0][j][k][i]+w*Bu[1][j][k][i];v[j][k][i]=(1-w)*Bv[0][j][k][i]+w*Bv[1][j][k][i];th[j][k][i]=(1-w)*Bt[0][j][k][i]+w*Bt[1][j][k][i];qv[j][k][i]=(1-w)*Bq[0][j][k][i]+w*Bq[1][j][k][i];}for(int i=0;i<NX;i++)ps[j][i]=(1-w)*Bp[0][j][i]+w*Bp[1][j][i];}}
 int main(int ac,char**av){if(ac==2&&!strcmp(av[1],"rad")){radtest();return 0;}if(ac<3)return 1;
 #define EV(n,x) if(getenv(n))x=atof(getenv(n));
-  EV("SKIN",P_SKIN)EV("CZIL",P_CZIL)EV("TAIL",P_TAIL)EV("LAM",P_LAM)EV("AUT",P_AUT)EV("RS",P_RS)EV("CU",P_CU)EV("LT",P_LT)EV("LP",P_LP)EV("RADW",P_RAD)EV("VIRGA",P_VIR)EV("SLOT",P_SLOT)EV("EVA",P_EVA)EV("EVR",P_EVR)EV("BAL",P_BAL)EV("GEO",P_GEO)EV("LOWT",P_LOWT)EV("HEAT",P_HEAT)EV("WET",P_WET)EV("DBGT",dbgt)EV("RADTAIL",rtail)EV("COLS",cstr)EV("COLOFF",coff)EV("DUMP0",dmp0)
+  EV("SKIN",P_SKIN)EV("CZIL",P_CZIL)EV("TAIL",P_TAIL)EV("LAM",P_LAM)EV("AUT",P_AUT)EV("RS",P_RS)EV("CU",P_CU)EV("LT",P_LT)EV("LP",P_LP)EV("RADW",P_RAD)EV("VIRGA",P_VIR)EV("SLOT",P_SLOT)EV("EVA",P_EVA)EV("EVR",P_EVR)EV("BAL",P_BAL)EV("COL",P_COL)EV("BERR",P_BERR)EV("GEO",P_GEO)EV("LOWT",P_LOWT)EV("HEAT",P_HEAT)EV("WET",P_WET)EV("DEW",P_DEW)EV("DBGT",dbgt)EV("RADTAIL",rtail)EV("COLS",cstr)EV("COLOFF",coff)EV("DUMP0",dmp0)
+  for(int j=0;j<NY;j++)for(int i=0;i<NX;i++)dewm[j][i]=-1;
   fin=fopen(av[1],"rb");fo=fopen(av[2],"wb");if(!fin||!fo)return 1;float hd[16];rd(hd,16);if((int)hd[0]!=NX||(int)hd[1]!=NY||(int)hd[2]!=L){fprintf(stderr,"grid does not match\n");return 1;}
   NG=hd[3];GNX=hd[4];GNY=hd[5];NT_=hd[6];double hs=hd[7],he=hd[8],utc0=hd[9],doy0=hd[10];dt=hd[11];DX=hd[12];nob=hd[13];nbo=hd[14];float feedh=hd[15];nsub=2*(int)ceil(dt/(DX/9656*15)/2-1e-3);nsub=MAX(nsub,4);n0sub=MAX((int)ceil(nsub/3.-1e-3),2);float cf[4];rd(cf,4);C0=cf[0];C1=cf[1];C2=cf[2];C3=cf[3];rd(A,L+1);rd(B,L+1);gsh=al((NG+1)*4);rd(gsh,NG+1);rd(gtimes,NT_);Gz=al((size_t)GNX*GNY*4);rd(Gz,GNX*GNY);
   float*F2[]={mm[0],fc[0],zs[0],land[0],z0m[0],veg[0],sd[0],sa[0],lat[0],lon[0],sst[0],ice[0],swe[0],tdeep[0],Tg1[0],wet[0],gj[0],gi[0]};for(int q=0;q<18;q++)rd(F2[q],G2);

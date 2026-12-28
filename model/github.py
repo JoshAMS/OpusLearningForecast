@@ -82,7 +82,12 @@ def full(P): # everything that a run gave, in full: {name there: file here}
     else:put('twoweeks.json',j('long',m['parts']));put('twoweeks_maps.json',j('longmap',m['mparts']))
     return O
 def archive(P,tries=8): # the full runs of the last month, on a branch of their own: too much for the website, and the page does not need them. Made for learning from them later
-    S=full(P)
+    S=full(P);L=None
+    if P=='long': # what the last month of full runs teaches about 1 to 14 days ahead
+        try:
+            import archlearn;L=archlearn.learn()
+            if L:json.dump(L,open(W+'out/learned.json','w'));S['learned.json']=W+'out/learned.json'
+        except Exception as e:print('NOTE nothing learned from the archive:',repr(e)[:200])
     for k in range(tries):
         old='';ref='refs/remotes/origin/'+AR;ix={'GIT_INDEX_FILE':G+'/.git/olf_index_a'}
         if git('ls-remote','origin','refs/heads/'+AR):git('fetch','-q','--depth','1','--filter=blob:none','origin','+refs/heads/%s:%s'%(AR,ref));old=git('rev-parse',ref)
@@ -92,6 +97,9 @@ def archive(P,tries=8): # the full runs of the last month, on a branch of their 
         N=[n for n in git('ls-files',env=ix).split('\n') if n.startswith('full/')];cut=(dt.datetime.now(dt.timezone.utc)-dt.timedelta(days=ADAYS)).strftime('%Y%m%d_%H');dead=[n for n in N if n.split('/')[1]<cut]
         if dead:git('update-index','--force-remove','--stdin',inp='\n'.join(dead)+'\n',env=ix);N=[n for n in N if n not in dead]
         R=sorted({n.split('/')[1] for n in N},reverse=True);t=['# Full OLF runs','','Every long run of OLF in full, kept for %d days so that the model can be checked against what really happened and learn from it. Folders are named after the hour (UTC) a run was made.'%ADAYS,'','`world.json` five days, `us.json` 48 hours over the United States, `twoweeks.json` and `twoweeks_maps.json` the two weeks.','','%d runs, the newest %s UTC, the oldest %s UTC:'%(len(R),R[0].replace('_',' ')+':00',R[-1].replace('_',' ')+':00'),'']+['- [%s:00](full/%s): %s'%(r.replace('_',' '),r,', '.join(n.split('/')[2][:-5].replace('_',' ') for n in N if n.split('/')[1]==r)) for r in R]
+        try:
+            import archlearn;t+=archlearn.text(L or (json.loads(git('cat-file','blob',old+':learned.json')) if 'learned.json' in git('ls-files',env=ix).split('\n') else None))
+        except Exception as e:print('NOTE no table of the checks:',repr(e)[:120])
         git('update-index','--add','--cacheinfo','100644,%s,README.md'%git('hash-object','-w','--stdin',inp='\n'.join(t)+'\n'),env=ix);c=git('commit-tree',git('write-tree','--missing-ok',env=ix),'-m','OLF full %s run %s UTC'%(P,dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%d %H:%M')))
         try:git('push','-q','--force-with-lease=refs/heads/%s:%s'%(AR,old),'origin','%s:refs/heads/%s'%(c,AR));print('DONE full run kept: %d files, %d runs there, %d files let go'%(len(S),len(R),len(dead)));return c
         except RuntimeError as e:

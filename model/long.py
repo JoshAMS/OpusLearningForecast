@@ -76,10 +76,14 @@ def pack():
         if LS:raw[d.strftime('%Y-%m-%d')]=(mh,ml,sh,sl,pw);mh,ml,sh,sl,pw=LL.fix(S,n+1,mh,ml,sh,sl,pw) # kept as it came out, shown with what earlier ones have taught
         O['days'].append(d.strftime('%Y-%m-%d'));O['hi'].append(J(lin(mh,-60,48),82));O['lo'].append(J(lin(ml,-60,48),82));O['hs'].append(J(sh*20,72));O['ls'].append(J(sl*20,72));O['wet'].append(J(pw*255,74));O['mm'].append(J(np.where(mm>.2,np.log(np.maximum(mm,.2)/.2)/np.log(500)*255,0),70));txt.append('%.1f'%float(np.median(sh[30:65])))
     def rain(i,n,qu):r=np.maximum(R[i]-R[i-n],0)/(3*n);return J(np.where(r>.036,np.maximum(np.log(np.maximum(r,.036)/.036)/np.log(300)*255,8),0),qu) # mean of the hours before, n steps of 3
+    try:import archlearn;DR=archlearn.drift()
+    except Exception as e:print('NOTE',repr(e)[:150]);DR=None
+    dr=(lambda v,q:np.asarray(DR[0](v,q/24.))) if DR else (lambda v,q:0.) # what the full runs of the last month taught: habits of the model far out
     MP={'h':[],'T':[],'P':[],'R':[],'U':[]} # a map every 3 hours from the hour where the detailed forecast ends (108), so that no time is missing in between. Saved apart: the pages read them only when someone looks
     for i,q in enumerate(h):
-        if q>=108:MP['h'].append(int(q));MP['U'].append(J(lin(mn['U'][(q-111)//3] if q>108 else mn['U0'],-50,38),56));MP['T'].append(J(lin(T[i],-60,48),68));MP['P'].append(J(lin(P[i],935,1065),82));MP['R'].append(rain(i,1,62))
-    O['maps']={'h':MP['h']}
+        if q>=108:MP['h'].append(int(q));MP['U'].append(J(lin((mn['U'][(q-111)//3] if q>108 else mn['U0'])+dr('U',q),-50,38),56));MP['T'].append(J(lin(T[i]+dr('T',q),-60,48),68));MP['P'].append(J(lin(P[i]+dr('P',q),935,1065),82));MP['R'].append(rain(i,1,62))
+    O['maps']={'h':MP['h']};MP['run']=O['run']
+    if DR:MP['fix']=DR[1]
     # a softer copy to look back at: with the maps, without the bands
     try:
         half=[x for x,q in enumerate(MP['h']) if q%12==0 and q>=120]
