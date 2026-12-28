@@ -14,6 +14,7 @@ A weather model powered by Opus that learns, run after run. Short term hourly ru
 |---|---|---|---|
 | OLF-Rapid | lower 48 states | 3 miles | 25 hours |
 | OLF-US | United States | 3, then 6 miles | 48 hours |
+| OLF Alaska | Alaska, Bering Sea, Gulf of Alaska | 6 miles | 48 hours |
 | OLF | world | 16 miles | 5 days |
 | Two weeks | world | 32 miles | 14 days |
 
@@ -22,3 +23,5 @@ The model starts from observations (stations, ships, balloons, planes, satellite
 Rapid (3 miles, every hour) also looks at the radar pictures of the last hours and the weather satellites: it follows where the storms are heading (`model/echo.py`), sees rain that dries up before it reaches the ground, and finds dry slots (`model/vapor.py`).
 
 Every long run is also kept in full for a month on the branch `archive`, to check it against what really happened and learn from it.
+
+Alaska runs 45 minutes before the long runs (`model/alaska.py`): they start from what it saw, because many storms of the lower 48 begin there.
