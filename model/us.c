@@ -392,7 +392,15 @@ static double tm_[8];static double cpu(void){struct timespec t;clock_gettime(CLO
 #define TM(k,x) {double t_=cpu();x;tm_[k]+=cpu()-t_;}
 /* ---- one step ---- */
 /* a storm squeezed into a single cell can rise faster than one layer per step and break the run. There the column shares its warmth and wind with its neighbours */
-static float cmx;static long ncalm;
+static float cmx;static long ncalm,ntame;
+/* In steep valleys on calm cold nights a single cell can run away from its neighbours, tens of degrees within hours, until the run breaks. In the lowest layers what a cell differs from the mean of
+   its four neighbours beyond 15 K is evened out, and the air near the ground is at most 40 K colder (potential temperature) than about half a kilometre above */
+static void tame(void){long n=0;static float (*o)[NX];if(!o)o=al(G2*4);for(int k=L-1;k>=L-12;k--){
+PAR for(int j=2;j<NY-2;j++)for(int i=2;i<NX-2;i++)o[j][i]=.25f*(th[j][k][i-1]+th[j][k][i+1]+th[j-1][k][i]+th[j+1][k][i])-th[j][k][i];
+#pragma omp parallel for reduction(+:n)
+    for(int j=2;j<NY-2;j++)for(int i=2;i<NX-2;i++){float d=o[j][i],a=fabsf(d)-15,x=0;if(a>0){x=.5f*a*(d>0?1:-1);n++;}if(k>L-7){float c=th[j][L-7][i]-40-th[j][k][i];if(c>x){x=c>0?MAX(x,.3f*c):x;n+=c>0;}}th[j][k][i]+=x;}}
+PAR for(int j=2;j<NY-2;j++)for(int i=2;i<NX-2;i++)if(land[j][i]>.5f){float e=powf(ps[j][i]*1e-5f,KAP),c=(th[j][L-7][i]-48)*e;if(Ts[j][i]<c)Ts[j][i]+=.3f*(c-Ts[j][i]);}
+  ntame+=n;}
 static void calm(void){static int*q;static float*o;static int cap;if(!q){cap=20000;q=al(cap*8+64);o=al((size_t)cap*3*L*4);}int n=0;float mx=0;
 #pragma omp parallel for reduction(max:mx)
   for(int j=5;j<NY-5;j++){R1 c;memset(c,0,sizeof c);for(int k=1;k<L;k++){float a=A[k+1]-A[k],b=B[k+1]-B[k];S_ for(int i=5;i<NX-5;i++){float x=fabsf(Fz[j][k][i])/(a+b*ps[j][i]);c[i]=MAX(c[i],x);}}
@@ -409,7 +417,7 @@ tnow_=tnow;PAR for(int j=0;j<NY;j++){FK S_ FI mf[j][k][i]=1+.608f*qv[j][k][i]-qc
   TM(1,exner())for(int s=0;s<3;s++){TM(0,slow())if(s)
 PAR for(int j=0;j<NY;j++){memcpy(W1[j],th[j],sizeof(R3));memcpy(u[j],u0[j],sizeof(R3));memcpy(v[j],v0[j],sizeof(R3));memcpy(th[j],t0[j],sizeof(R3));memcpy(ps[j],ps0[j],sizeof(R1));}
     memcpy(psp,ps,sizeof ps);TM(1,fast(s==2?nsub:s?nsub/2:n0sub,s==0?dt/3/n0sub:dt/nsub,s==2))chk("fast");}
-  calm();chk("calm");
+  calm();tame();chk("calm");
   TM(2,tracers())chk("tracers");static int every;if(!every)every=(int)(900/dt+.5);int cu=n%5==0?5:0;double hh=tnow;
   double c_=cpu();if(n%every==0)
 #pragma omp parallel for schedule(dynamic,4)
@@ -424,7 +432,9 @@ PAR for(int j=4;j<NY-3;j++)FK S_ for(int i=4;i<NX-3;i++){u[j][k][i]+=.5f*(tu[j][
 static FILE*fo;static int bad(double h){double m=0,pmn=1e9,pmx=0,tmn=1e9,tmx=0;int nan=0;
 #pragma omp parallel for reduction(max:m,pmx,tmx) reduction(min:pmn,tmn) reduction(+:nan)
   for(int j=0;j<NY;j++){for(int i=0;i<NX;i++){float p=ps[j][i];if(!(p>3e4f&&p<1.12e5f)||*(unsigned*)&p>>23==0xff)nan++;pmn=MIN(pmn,p);pmx=MAX(pmx,p);FK{float w=u[j][k][i]*u[j][k][i]+v[j][k][i]*v[j][k][i],t=th[j][k][i];unsigned b;memcpy(&b,&w,4);if((b>>23&255)==255)nan++;m=MAX(m,w);if(k==L-1){tmn=MIN(tmn,t);tmx=MAX(tmx,t);}}}}
-  m=sqrt(m);if(nan||m>135||tmn<200||tmx>360){int J=0,I=0,K=0;float ma=0;for(int j=0;j<NY;j++)FK FI if(fabsf(u[j][k][i])+fabsf(v[j][k][i])>ma){ma=fabsf(u[j][k][i])+fabsf(v[j][k][i]);J=j;K=k;I=i;}printf("strongest wind at row %d layer %d column %d. ",J,K,I);printf("STOPPED at %+.2f h: impossible values (wind %.0f m/s, ground pressure %.0f to %.0f mb, %d broken cells)\n",h,m,pmn/100,pmx/100,nan);fflush(stdout);return 1;}return 0;}
+  m=sqrt(m);if(nan||m>135||tmn<200||tmx>360){int J=0,I=0,K=0;float ma=0;for(int j=0;j<NY;j++)FK FI if(fabsf(u[j][k][i])+fabsf(v[j][k][i])>ma){ma=fabsf(u[j][k][i])+fabsf(v[j][k][i]);J=j;K=k;I=i;}printf("strongest wind at row %d layer %d column %d. ",J,K,I);printf("STOPPED at %+.2f h: impossible values (wind %.0f m/s, ground pressure %.0f to %.0f mb, %d broken cells, air at the ground %.0f to %.0f K)\n",h,m,pmn/100,pmx/100,nan,tmn,tmx);
+      if(tmn<200||tmx>360){for(int j=0;j<NY;j++)FI if(tmn<200?th[j][L-1][i]==tmn:th[j][L-1][i]==tmx){J=j;I=i;}printf("there: row %d column %d, %.1fN %.1fE, ground %.0f m, land %.2f, snow %.0f, ice %.2f, ground warmth %.1f %.1f, pressure %.0f; layers from below:",J,I,lat[J][I],lon[J][I],zs[J][I],land[J][I],swe[J][I],ice[J][I],Ts[J][I],Tg1[J][I],ps[J][I]/100);for(int k=L-1;k>L-9;k--)printf(" %.1f",th[J][k][I]);printf(" | around:");for(int b=-1;b<2;b++)for(int a=-1;a<2;a++)printf(" %.1f",th[CLIP(J+b,0,NY-1)][L-1][CLIP(I+a,0,NX-1)]);printf(" | u %.1f v %.1f\n",u[J][L-1][I],v[J][L-1][I]);}
+      fflush(stdout);return 1;}return 0;}
 static void dump(double h){static float o[16][NY][NX];
 PAR for(int j=0;j<NY;j++)for(int i=0;i<NX;i++){int jj=CLIP(j,3,NY-4),ii=CLIP(i,3,NX-4);o[0][j][i]=T2[jj][ii];o[1][j][i]=CLIP(Q2[jj][ii]/qsw(T2[jj][ii],ps[jj][ii]),.02f,1.f)*100;o[2][j][i]=U10[jj][ii];o[3][j][i]=V10[jj][ii];o[5][j][i]=rain[jj][ii];o[6][j][i]=snow[jj][ii];
     float P=ps[j][i],T[L],lp[L],x;FK{float p=.5f*(A[k]+A[k+1]+(B[k]+B[k+1])*P);lp[k]=logf(p);T[k]=th[j][k][i]*expf(KAP*logf(p*1e-5f));}
@@ -520,6 +530,6 @@ int main(int ac,char**av){if(ac==2&&!strcmp(av[1],"rad")){radtest();return 0;}if
     if(n%per==0&&getenv("SAVE")){char b[1500],*q;strncpy(b,getenv("SAVE"),1499);b[1499]=0;for(q=strtok(b,",");q;q=strtok(0,",")){char*e=strchr(q,'=');if(e&&fabs(tnow-atof(q))<.01)keepsave(e+1);}}
     if(n%per==0){int h=(int)floor(tnow+.5);if(bad(tnow))return 3;if(n>1||n==0){if(h<=0&&(nob||nbo)&&n>=per*(hs<0)){int any=0;for(int q=0;q<nob;q++)any|=fabsf(ob[q].h-h)<.01f;if(any){assim(h,nf);incstat();left=nf;}}}if(!(own&&n==0))if(getenv("SAVEFED")){char b[1500],*q;strncpy(b,getenv("SAVEFED"),1499);b[1499]=0;for(q=strtok(b,",");q;q=strtok(0,",")){char*e=strchr(q,'=');if(e&&atoi(q)==h)keepfed(e+1,left);}}if(h==0&&dmp0==0){memset(rain,0,sizeof rain);memset(snow,0,sizeof snow);}
       if(h>=dmp0){if(n==0){PAR for(int j=3;j<NY-3;j++)radrow(j,.25);}dump(tnow);if(ac>3){if(he==0){if(h==0)whole(av[3]);}else if(((h+coff)%3+3)%3==0)columns(av[3]);}}
-      float r=0,p=0;for(int j=20;j<NY-20;j++)for(int i=20;i<NX-20;i++){r+=rain[j][i];p+=ps[j][i];}r/=(NX-40)*(NY-40);p/=(NX-40)*(NY-40);if(h%6==0||h==1){printf("%+d h: fastest rise %.2f layers a step, %ld columns calmed\n",h,cmx,ncalm);cmx=ncalm=0;printf("%+d h: mean pressure %.1f mb, rain %.2f mm; cpu s: slow %.1f fast %.1f tracers %.1f radiation %.1f physics %.1f all %.1f\n",h,p/100,r,tm_[0],tm_[1],tm_[2],tm_[3],tm_[4],cpu());fflush(stdout);}}
+      float r=0,p=0;for(int j=20;j<NY-20;j++)for(int i=20;i<NX-20;i++){r+=rain[j][i];p+=ps[j][i];}r/=(NX-40)*(NY-40);p/=(NX-40)*(NY-40);if(h%6==0||h==1){printf("%+d h: fastest rise %.2f layers a step, %ld columns calmed, %ld cells tamed\n",h,cmx,ncalm,ntame);cmx=ncalm=0;ntame=0;printf("%+d h: mean pressure %.1f mb, rain %.2f mm; cpu s: slow %.1f fast %.1f tracers %.1f radiation %.1f physics %.1f all %.1f\n",h,p/100,r,tm_[0],tm_[1],tm_[2],tm_[3],tm_[4],cpu());fflush(stdout);}}
     if(n==n1||(getenv("NMAX")&&n==atoi(getenv("NMAX")))){printf("cpu s: slow %.1f fast %.1f tracers %.1f radiation %.1f physics %.1f all %.1f\n",tm_[0],tm_[1],tm_[2],tm_[3],tm_[4],cpu());break;}step(n);if(own&&n==2&&hs<=0){ /* a kept state: the reports of its hour are compared after three steps, once temperature and wind at the height of the stations are worked out again; before that they stand for the air 60 feet up */ int h=(int)floor(hs+.5),any=0;for(int q=0;q<nob;q++)any|=fabsf(ob[q].h-h)<.01f;if(any){assim(h,nf);incstat();left=nf;}if(getenv("SAVEFED")){char b[1500],*q;strncpy(b,getenv("SAVEFED"),1499);b[1499]=0;for(q=strtok(b,",");q;q=strtok(0,",")){char*e=strchr(q,'=');if(e&&atoi(q)==h)keepfed(e+1,left);}}}if(left){feed();left--;}relax(tnow+dt/3600);if(n%20==0&&bad(tnow))return 3;}
   printf("OK\n");return 0;}
