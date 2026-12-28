@@ -31,7 +31,7 @@ if PART=='us':
 if PART=='alaska':
     ok=r==0 and os.path.exists(W+'out/ak.json');print('READY TO SAVE' if ok else 'NO NEW RUN','%.0f s'%(time.time()-t),'' if ok else HELP());sys.exit()
 if PART=='long':
-    ok=r==0 and os.path.exists(W+'long_in/day5.npz') and part('long.py',['all'],4800) and os.path.exists(W+'out/longmeta.json')
+    ok=r==0 and os.path.exists(W+'long_in/day5.npz') and part('long.py',['all'],9000) and os.path.exists(W+'out/longmeta.json')
     if ok:part('parts.py',['long'],120)
     print('READY TO SAVE' if ok else 'NO NEW RUN','%.0f s'%(time.time()-t),'' if ok else HELP());sys.exit()
 try:m.wait(max(60,1500-(time.time()-t)))

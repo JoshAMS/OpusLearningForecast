@@ -25,3 +25,5 @@ Rapid (3 miles, every hour) also looks at the radar pictures of the last hours a
 Every long run is also kept in full for a month on the branch `archive`, to check it against what really happened and learn from it.
 
 Alaska runs 45 minutes before the long runs (`model/alaska.py`): they start from what it saw, because many storms of the lower 48 begin there.
+
+The two weeks go on from day 5 of the world run (`model/handover.py`), so that days 1 to 14 are one forecast. Day 5 travels between the machines on the small branch `hand`.

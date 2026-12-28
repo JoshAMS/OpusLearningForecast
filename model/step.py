@@ -219,6 +219,14 @@ def main():
     for k in(10,20) if not U6 else (0,):
         x=fr(k) if not U6 else load(W+'fc_045.bin');assert np.isfinite(x['T']).all() and np.hypot(x['u'],x['v']).max()<170,'forecast ran away'
     say('forecast took %.0f s'%(time.time()-tf))
+    def nearmaps(n1): # the first five days on whole degrees, every 3 hours, and the state at their end
+        one=lambda a:a.reshape(180,2,360,2).mean((1,3)).astype(np.float32);N={'h':[],'T':[],'R':[],'P':[]}
+        for i in range(0,n1+1,3):
+            s=load(W+'fc_%03d.bin'%i);ld=TH+3+i-B0;N['h'].append(ld);N['T'].append(one(show(s['t2']-273.15+mem.at('t',max(ld,0),(day(B0).hour+ld)%24))));N['R'].append(one(tohalf(s['rain'])));N['P'].append(one(tohalf(slp(s))))
+        return N,s
+    if PART=='world' and not os.environ.get('NOHAND'): # day 5 goes to the machine of the two weeks right away: its main run goes on from here
+        try:import handover;handover.give(oc,nearmaps(B0+108-TH-3),TH,B0,NOW.strftime('%Y-%m-%dT%H:%M:%SZ'),W+'day5.json',say)
+        except Exception as e:warn.append('day 5 not handed to the two weeks: '+repr(e)[-200:])
     TK=old.get('tc');TO=None
     if TS is not None:
         try:tt=time.time();TO,TK=tropics.forecast(TS,an,lambda h:load(W+'fc_%03d.bin'%(h-TH-3)),TH,B0+108 if not U6 else TH+48,oc,NOW.strftime('%Y-%m-%dT%H:%M:%SZ'),iso(B0),TK,say);say('storms followed: %d, %.0f s'%(len(TS),time.time()-tt))
@@ -254,9 +262,7 @@ def main():
                 os.makedirs(W+'long_in',exist_ok=True);n1=B0+108-TH-3;b=dict(b0=B0,h=TH-B0,made=NOW.strftime('%Y-%m-%dT%H:%M:%SZ'));q={k:v.astype(np.float32) for k,v in an.items() if k in('u','v','T','q','lnps','ts','t2')}
                 if 't2' not in q:q['t2']=bg['t2'].astype(np.float32)
                 np.savez(W+'long_in/start.npz',ni=len(lately),**q,**b,**{'i%d_%s'%(j,k):v for j,x in enumerate(lately[a] for a in sorted(lately)) for k,v in x.items()})
-                one=lambda a:a.reshape(180,2,360,2).mean((1,3)).astype(np.float32);N={'h':[],'T':[],'R':[],'P':[]}
-                for i in range(0,n1+1,3):
-                    s=load(W+'fc_%03d.bin'%i);ld=TH+3+i-B0;N['h'].append(ld);N['T'].append(one(show(s['t2']-273.15+mem.at('t',max(ld,0),(day(B0).hour+ld)%24))));N['R'].append(one(tohalf(s['rain'])));N['P'].append(one(tohalf(slp(s))))
+                N,s=nearmaps(n1)
                 np.savez(W+'long_in/near.npz',b0=B0,made=b['made'],**N);np.savez(W+'long_in/day5.npz',b0=B0,h=108,**{k:s[k].astype(np.float32) for k in('u','v','T','q','lnps','ts','t2')});N=q=None
             except Exception as e:warn.append('no start for the two weeks: '+repr(e)[:200])
         if taught and PART=='world' and TH%12==3: # the same start without the lesson, for a fair test at the next runs

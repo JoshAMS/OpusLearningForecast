@@ -51,11 +51,26 @@ def load(fn):
     a=np.fromfile(fn,'<f4').reshape(-1,NLAT,NLON).astype(float if RES<100 else np.float32);return{'u':a[:L],'v':a[L:2*L],'T':a[2*L:3*L],'q':a[3*L:4*L],'lnps':a[4*L],'ts':a[4*L+1],'t2':a[4*L+2],'u10':a[4*L+3],'v10':a[4*L+4],'rain':a[4*L+5],**{n:a[4*L+6+i] for i,n in enumerate(XTRA) if len(a)>4*L+6+i}}
 def save(st,tcl,fn,s=None): # the ground under the forecast (snow, soil, plants) comes with the state if it was carried along, else from ground()
     s=s or S;g=[st.get(k,s.get(k)) for k in GROUND];np.concatenate([st['u'],st['v'],st['T'],np.maximum(st['q'],0),st['lnps'][None],st['ts'][None],s['zs'][None],st.get('sst',s['sst'])[None],s['land'][None],s['ice'][None],s['tdeep'][None],s.get('bare',s['alb'])[None],tcl,s['sd'][None]]+([np.stack(g)] if all(x is not None for x in g) else [])).astype('<f4').tofile(fn)
-def run(st,tcl,t0,hours,out,every,dt=DT,env={},inc=None,iau=3,off=0): # inc: corrections to feed in over the first iau hours; off: hours before the first picture
+def guided(cmd,env,out,guide,gh): # runs the model and answers each of its maps up to hour gh with a correction: guide(hour, state) -> like inc, or None. See core.c, GUIDE
+    p=subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,env={**env,'GUIDE':W+'gi_'+out,'GUIDEH':str(gh)});import time
+    for h in range(int(cmd[5]),gh+1,int(cmd[5])):
+        f,g=W+'%s_%03d.bin'%(out,h),W+'gi_%s_%03d.inc'%(out,h);n=-1
+        while p.poll() is None:
+            m=os.path.getsize(f) if os.path.exists(f) else -1
+            if m>0 and m==n:break
+            n=m;time.sleep(.4)
+        if p.poll() is not None:break
+        try:i=guide(h,load(f))
+        except Exception as e:print('NOTE no guidance at hour',h,repr(e)[:160],flush=True);i=None
+        b=np.concatenate([i['u'],i['v'],i['T'],i['q'],i['lnps'][None],i['ts'][None]]).astype('<f4').tobytes() if i is not None else b''
+        with open(g+'.tmp','wb') as q:q.write(b)
+        os.replace(g+'.tmp',g);i=b=None
+    o,e=p.communicate();return subprocess.CompletedProcess(cmd,p.returncode,o,e)
+def run(st,tcl,t0,hours,out,every,dt=DT,env={},inc=None,iau=3,off=0,guide=None,gh=0): # inc: corrections to feed in over the first iau hours; off: hours before the first picture
     fn=W+'in_%s.bin'%out;save(st,tcl,fn);env=dict(env)
     if inc is not None:np.concatenate([inc['u'],inc['v'],inc['T'],inc['q'],inc['lnps'][None],inc['ts'][None]]).astype('<f4').tofile(W+'inc_%s.bin'%out);env.update(IAU=W+'inc_%s.bin'%out,IAUH=str(iau))
     if off:env['OFF']=str(off)
-    r=subprocess.run([CORE,fn,W+out,str(t0),str(hours),str(every),str(dt)],capture_output=True,text=True,env={**os.environ,**env});
+    cmd=[CORE,fn,W+out,str(t0),str(hours),str(every),str(dt)];r=guided(cmd,{**os.environ,**env},out,guide,gh) if guide else subprocess.run(cmd,capture_output=True,text=True,env={**os.environ,**env})
     if r.returncode:raise RuntimeError(r.stdout[-600:]+r.stderr)
     return r.stdout
 class Shelf: # states that are only needed later wait on the disk, not in memory
@@ -69,13 +84,13 @@ class Shelf: # states that are only needed later wait on the disk, not in memory
     def __iter__(s):return iter(s.k)
     def __len__(s):return len(s.k)
     def drop(s,k):s.k.remove(k);os.remove(W+'sh_%s_%s.npz'%(s.n,k))
-def run_hi(st,tcl,t0,hours,out,every,env={},inc=None,iau=3,off=0,dt=7.5,free=False): # the same forecast on the 16-mile grid: starts from this 32-mile state, and its results come back on this grid
+def run_hi(st,tcl,t0,hours,out,every,env={},inc=None,iau=3,off=0,dt=7.5,free=False,guide=None,gh=0): # the same forecast on the 16-mile grid: starts from this 32-mile state, and its results come back on this grid
     assert RES==255;fn=W+'in_%s.bin'%out;save(st,tcl,fn);env={**os.environ,**env};sf=W+'st_%s.bin'%out;c5=os.environ.get('CORE511') or W+'core511'
     subprocess.run([__import__('sys').executable,'-W','ignore','-c','import oc;oc.stat(%r,%r)'%(fn,sf)],check=True,cwd=W,env={**{k:v for k,v in os.environ.items() if k not in('CORE','DTM')},'OCRES':'511','NOTCL':'1',**({'CORE':c5} if os.path.exists(c5) else {})})
     if inc is not None:np.concatenate([inc['u'],inc['v'],inc['T'],inc['q'],inc['lnps'][None],inc['ts'][None]]).astype('<f4').tofile(W+'inc_%s.bin'%out);env.update(IAU=W+'inc_%s.bin'%out,IAUH=str(iau))
     if free:[x.clear() for x in(st,inc) if x is not None];del tcl;__import__('gc').collect() # the big run needs the memory
     if off:env['OFF']=str(off)
-    env['STAT']=sf;env.update({'RHC':'%.5g'%min(1.,float(env['RHC'])*.978/.9615)} if 'RHC' in env else {});r=subprocess.run([c5,fn,W+out,str(t0),str(hours),str(every),str(dt)],capture_output=True,text=True,env=env)
+    env['STAT']=sf;env.update({'RHC':'%.5g'%min(1.,float(env['RHC'])*.978/.9615)} if 'RHC' in env else {});cmd=[c5,fn,W+out,str(t0),str(hours),str(every),str(dt)];r=guided(cmd,env,out,guide,gh) if guide else subprocess.run(cmd,capture_output=True,text=True,env=env)
     if r.returncode:raise RuntimeError('code %d '%r.returncode+r.stdout[-600:]+r.stderr[-300:])
     return r.stdout
 def regrid(st,to=RES): # a state from any known grid and set of layers -> grid 'to' (this one if left out). The source is known from its shape. to=85 with 24 layers is the small form for keeping a state (see keep)

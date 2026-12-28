@@ -1,5 +1,5 @@
 """Two weeks out. Three parts, each its own process because each uses another grid:
-OCRES=170 long.py main  -> goes on from the 32-mile forecast at the end of day 5 with 45-mile cells to day 15
+OCRES=170 long.py main  -> goes on from day 5 of the 16-mile world run (handover.py) with 32-mile cells to day 15; from its own 32-mile five days if the world run does not come
 OCRES=85  long.py ens   -> a group of forecasts on 90-mile cells from slightly different starts and with slightly different physics
 long.py pack            -> out/long*.json: for every day the likely range of high and low, the chance of rain or snow, and maps of the main run
 step.py leaves the starts in long_in/ (start.npz, day5.npz, near.npz)."""
@@ -8,7 +8,7 @@ W=os.path.dirname(os.path.abspath(__file__))+'/'
 if sys.argv[1:2] and sys.argv[1] in('main','member'): # the settings learned from the search for causes
     try:import why;os.environ.update(why.settings(json.load(open(W+'out/state.json')),int(os.environ['OCRES'])))
     except Exception as e:print('NOTE',repr(e)[:150])
-D=W+'long_in/';NM=int(os.environ.get('MEMBERS',10));END=360
+D=W+'long_in/';NM=int(os.environ.get('MEMBERS',20));END=360
 def one(a):a=a.reshape(180,2,360,2);return a.mean((1,3)).astype(np.float32) # half degree -> one degree
 def shown(oc,zm,s,add=0.):return one(oc.tohalf(s['t2']-273.15+add)+(zm-oc.ZH)*.0062) # as the pages show it: at the true height of the ground
 def go(oc,st,tcl,h0,h1,tag,env={},add=lambda h:0.,eh=0.): # runs in pieces of two days, so that the maps never fill the disk. h0,h1: hours since the pages' first hour
@@ -44,7 +44,7 @@ def member(i):
     r=np.random.default_rng(int(b0)*100+50+i);w=lambda c,s,n:'%.5g'%(float(os.environ.get(n) or c)*float(np.exp(np.clip(r.normal(0,s),-2*s,2*s))));env={} if i==0 else {'TCV':w(6170,.3,'TCV'),'LAM2':w(132,.2,'LAM2'),'ENT':w(1.1e-4,.3,'ENT'),'CHS':w(1.188,.08,'CHS'),'CGR':w(3.43,.2,'CGR'),'LWC':w(.65,.2,'LWC')}
     o=go(oc,st,oc.TCL,int(z['h']),END,'le%d'%i,env,eh=eh);np.savez(D+'ens%d.npz'%i,**{k:v.astype(np.float32) for k,v in o.items()})
 def ens(): # two at a time, one core each
-    todo=list(range(NM));run={};ok=0;t=time.time();lim=float(os.environ.get('ENSMAX',1500))
+    todo=list(range(NM));run={};ok=0;t=time.time();lim=float(os.environ.get('ENSMAX',2400))
     while todo or run:
         while todo and len(run)<2 and time.time()-t<lim:i=todo.pop(0);run[i]=subprocess.Popen([sys.executable,'-W','ignore',W+'long.py','member',str(i)],env={**os.environ,'OCRES':'85','OMP_NUM_THREADS':'1','DTM':'30','DTMIC':'900'},stdout=subprocess.DEVNULL,stderr=open(D+'err%d.txt'%i,'w'))
         if time.time()-t>=lim:todo=[]
@@ -104,12 +104,35 @@ def pack():
 if __name__=='__main__':
     a=sys.argv[1]
     if a=='all':
-        t=time.time();e={**os.environ}
-        for x,r in(('main','255'),('ens','85'),('pack','85')):
-            q=subprocess.run([sys.executable,'-W','ignore',W+'long.py',x],env={**e,'OCRES':r,'AHEAD':'240' if x=='main' else '180'},capture_output=True,text=True);print(q.stdout.strip()[-900:]);
-            if q.returncode and x=='main':print('NOTE main run broke off, once more with the usual settings');e['NOWHY']='1';q=subprocess.run([sys.executable,'-W','ignore',W+'long.py',x],env={**e,'OCRES':r,'AHEAD':'240'},capture_output=True,text=True);print(q.stdout.strip()[-900:])
-            if q.returncode:print('NOTE two weeks,',x,'failed:',q.stderr[-500:]);sys.exit(1)
-            print('two weeks, %s: %.0f s'%(x,time.time()-t),flush=True)
+        t=time.time();e={**os.environ};say=lambda *x:print('%5.0f s'%(time.time()-t),*x,flush=True)
+        def part(x,r,more={},wait=True):
+            f=open(D+'log_%s.txt'%x,'w');p=subprocess.Popen([sys.executable,'-W','ignore',W+'long.py',x],env={**e,'OCRES':r,'AHEAD':'240' if x=='main' else '180',**more},stdout=f,stderr=subprocess.STDOUT);p.x=x
+            return p if not wait else end(p)
+        def end(p):r=p.wait();q=open(D+'log_%s.txt'%p.x).read().strip();print(q[-900:]);r and say('NOTE two weeks,',p.x,'failed');return r==0
+        def stop(p):
+            subprocess.run(['pkill','-P',str(p.pid)]);p.kill();p.wait()
+        ok5=part('ens','85');say('group done')
+        z=np.load(D+'near.npz');b0,made=float(z['b0']),str(z['made']);t0=dt.datetime.strptime(made,'%Y-%m-%dT%H:%M:%SZ');late=float(os.environ.get('WAITMAX',112))*60;old=lambda:(dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)-t0).total_seconds();import handover
+        p=part('main','255',wait=False);own=None;got=False # its own five days go on meanwhile, in case the world run does not come
+        while not os.environ.get('NOWORLD'):
+            try:got=handover.take(b0,made,D,W+'day5.json')
+            except Exception as x:
+                if own is None:say('waiting for the world run',repr(x)[-120:]);own=0
+            if got or old()>late:break
+            time.sleep(20)
+        if got:
+            say('day 5 of the world run is here');stop(p)
+            for f in glob.glob(W+'*_lm.bin')+glob.glob(W+'lm_*.bin'):os.remove(f)
+            for n in('near','day5'):os.replace(D+n+'.npz',D+n+'_own.npz');os.replace(D+n+'_w.npz',D+n+'.npz')
+            ok=part('main','255')
+            if not ok:
+                say('once more, from its own five days')
+                for n in('near','day5'):os.replace(D+n+'_own.npz',D+n+'.npz')
+        else:say('NOTE no day 5 from the world run, the two weeks go on from their own');ok=end(p)
+        if not ok:e['NOWHY']='1';ok=part('main','255')
+        say('main run done')
+        if not(ok5 and ok and part('pack','85')):sys.exit(1)
+        say('all done')
         import shutil;shutil.rmtree(D,ignore_errors=True)
     elif a=='member':member(int(sys.argv[2]))
     else:{'main':main,'ens':ens,'pack':pack}[a]()

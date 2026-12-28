@@ -263,6 +263,7 @@ static void tri(float(*restrict a)[NC],float(*restrict b)[NC],float(*restrict cc
 static double PT[2][8];
 #include <x86intrin.h>
 #include <omp.h>
+#include <unistd.h>
 #define PC(q) {unsigned long long n_=__rdtsc();PT[omp_get_thread_num()&1][q]+=n_-c0_;c0_=n_;}
 static void phys2(int j,int i0,float(*restrict o)[NLON],float*restrict pt,double tst_){const float d=tst_,tst=d,r_=R,cp=CP,lv=LV,g_=GR,kap=KAP,rcs=1/cs[j],rv=RV;const size_t o0=(size_t)j*NLON+i0;const int k1=L-1;unsigned long long c0_=__rdtsc();
   float p0[NC],lp[NC],pk0[NC],t[L][NC],h[L][NC],uu[L][NC],vv[L][NC],z[L][NC],t1[L][NC],h1[L][NC],u1[L][NC],v1[L][NC],qc[L][NC],zh[L+1][NC],rho[L][NC],crain[NC],deep[NC];const float*ps=o[4*L]+i0;int shb[NC],sht[NC];
@@ -539,17 +540,22 @@ int main(int ac,char**av){setup();if(ac==2&&!strcmp(av[1],"grid")){for(int j=0;j
   else for(int c=0;c<G2;c++){int ld=LAND[c]>.5;SWE[c]=ld&&ALB[c]>.5?40:0;if(physOn==2&&ALB[c]>.5)ALB[c]=.2;float w=(.33f-ALB[c])*7;w=w<.05?.05:w>1?1:w;VEG[c]=80*w;Z0M[c]=.03+.3*w+.0008*SDZ[c];SMO[c]=.1+.35*w;TG1[c]=ld?.7*TS[c]+.3*TDEEP[c]:.5*(TS[c]+271.4);TG2[c]=.4*TG1[c]+.6*TDEEP[c];TG3[c]=.15*TG1[c]+.85*TDEEP[c];}
   fclose(f);}memcpy(SSTV,SST,sizeof SST);if(getenv("CURD")){char nm[600];snprintf(nm,600,"%s/cur_%d.bin",getenv("CURD"),NLAT);FILE*q=fopen(nm,"rb");if(q){cur=fread(CUX,4,G2,q)==G2&&fread(CUY,4,G2,q)==G2;fclose(q);}if(!cur){memset(CUX,0,sizeof CUX);memset(CUY,0,sizeof CUY);}}{float*z=(float*)HR;(void)z;}
   int ns=(int)(hrs*3600/dt+.5),per=(int)(oe*3600/dt+.5),n0=(int)(off*3600/dt+.5);double full=dt;dt=full*.5*(1+EPS);semi();dt=full;
-  int niau=0;static float dTS[G2];float*dq=0;if(getenv("IAU")){niau=(int)(EV("IAUH",3)*3600/dt+.5);f=fopen(getenv("IAU"),"rb");if(stat_){float*b=al(4*gs*(NV+1));rd(f,b,gs*(NV+1));finer(b,0,in,1);for(int j=0;j<NLAT;j++)hint(b+gs*NV,j,dTS+(size_t)j*NLON,1,0);free(b);}else{rd(f,in,NV*(size_t)G2);rd(f,dTS,G2);}fclose(f);anal(in,in+G3,in+2*G3,in+3*G3,in+4*G3,Y);
-    /* the change of virtual temperature that goes with the moisture is small: 0.6 dq T */dq=al(4*G3);memcpy(dq,in+3*G3,4*G3);}else{free(Y);Y=0;}free(in);SS=al(32*(size_t)(NLAT+2*HY)*L*NXX);VS=al(16*(size_t)(NLAT+2*HY)*L*NXX);
+  int niau=0,iau0=0,siau=1;static float dTS[G2];float*dq=0;free(Y);Y=0;free(in);in=0;
+  /* corrections from a file (u v T q on layers, pressure, ground), to be fed in little by little. The change of virtual temperature that goes with the moisture is small: 0.6 dq T */
+  #define LOADINC(fn_) {FILE*g_=fopen(fn_,"rb");if(!g_)return 5;if(!Y)Y=al(sizeof(Sp));if(!dq)dq=al(4*G3);in=al(4*(size_t)NV*G2);if(stat_){float*b=al(4*gs*(NV+1));rd(g_,b,gs*(NV+1));finer(b,0,in,1);for(int j=0;j<NLAT;j++)hint(b+gs*NV,j,dTS+(size_t)j*NLON,1,0);free(b);}else{rd(g_,in,NV*(size_t)G2);rd(g_,dTS,G2);}fclose(g_);anal(in,in+G3,in+2*G3,in+3*G3,in+4*G3,Y);memcpy(dq,in+3*G3,4*G3);free(in);in=0;}
+  if(getenv("IAU")){siau=niau=(int)(EV("IAUH",3)*3600/dt+.5);LOADINC(getenv("IAU"))}const char*gd_=getenv("GUIDE");const int gh_=(int)EV("GUIDEH",0);const double later_=EV("LATER",0);
+  SS=al(32*(size_t)(NLAT+2*HY)*L*NXX);VS=al(16*(size_t)(NLAT+2*HY)*L*NXX);
   int nrad=(int)(EV("RADH",1)*3600/full+.5);if(nrad<1)nrad=1;radEvery=nrad*full/3600;for(int n=0;n<ns;n++){double hh=eh+n*full/3600;hourUTC=fmod(hh,24);doy=fmod(hh/24,365.25);
-    if(n<niau){float w_=1./niau,*x=(float*)*X,*y=(float*)*Y;size_t N=sizeof(Sp)/4;
+    if(n>=iau0&&n<iau0+niau){float w_=1./siau,*x=(float*)*X,*y=(float*)*Y;size_t N=sizeof(Sp)/4;
 #pragma omp parallel for
       for(size_t v=0;v<N;v++)x[v]+=w_*y[v];
 #pragma omp parallel for
       for(int j=0;j<NLAT;j++)for(int k=0;k<L;k++){const float*d=dq+((size_t)k*NLAT+j)*NLON;float*q=QG[j][0][k];for(int i=0;i<NLON;i++){q[i]+=w_*d[i];if(q[i]<1e-9f)q[i]=1e-9f;}}
-      }massfree=n<niau;
-    radNow=n%nrad==0;step1();if(cur&&radNow&&physOn==2)sea(nrad*full,OML);for(int c=0;c<G2;c++){RACC[c]+=RAIN[c]*full;SNA[c]+=SNOWR[c]*full;SLA[c]+=SLEETR[c]*full;FZA[c]+=FZRAR[c]*full;}if(n<niau)for(int c=0;c<G2;c++)if(LAND[c]>.5||ICE[c]>.4)TS[c]+=dTS[c]/niau;
-    if(n+1>=n0&&(n+1-n0)%per==0){double um;dump(av[2],(int)((n+1-n0)*full/3600+.5),&um);if(!(um<400)){fprintf(stderr,"blew up\n");return 3;}}}
+      }massfree=n>=iau0&&n<iau0+niau;
+    radNow=n%nrad==0;step1();if(cur&&radNow&&physOn==2)sea(nrad*full,OML);for(int c=0;c<G2;c++){RACC[c]+=RAIN[c]*full;SNA[c]+=SNOWR[c]*full;SLA[c]+=SLEETR[c]*full;FZA[c]+=FZRAR[c]*full;}if(n>=iau0&&n<iau0+niau)for(int c=0;c<G2;c++)if(LAND[c]>.5||ICE[c]>.4)TS[c]+=dTS[c]/siau;
+    if(n+1>=n0&&(n+1-n0)%per==0&&(!later_||(n+1-n0)*full/3600<gh_+.1||fmod((n+1-n0)*full/3600+.01,later_)<.1)){double um;dump(av[2],(int)((n+1-n0)*full/3600+.5),&um);if(!(um<400)){fprintf(stderr,"blew up\n");return 3;}
+      /* guided run: after each map somebody else works out how far it is from finer models and leaves a correction, which goes in until the next map. An empty file: none */
+      int h_=(int)((n+1-n0)*full/3600+.5);if(gd_&&h_<=gh_){char fn[600];snprintf(fn,600,"%s_%03d.inc",gd_,h_);double t0=omp_get_wtime();FILE*g_=0;while(!(g_=fopen(fn,"rb"))&&omp_get_wtime()-t0<600)usleep(50000);niau=0;if(g_){fseek(g_,0,SEEK_END);long z_=ftell(g_);fclose(g_);if(z_>0){LOADINC(fn)iau0=n+1;siau=niau=per;}remove(fn);}}}}
   if(getenv("TIMES")){double a=0;for(int q=0;q<8;q++)a+=PT[0][q]+PT[1][q];printf("physics shares: read %.2f radiation %.2f storms %.2f surface %.2f mixing %.2f mountains %.2f clouds %.2f falling %.2f\n",(PT[0][0]+PT[1][0])/a,(PT[0][1]+PT[1][1])/a,(PT[0][2]+PT[1][2])/a,(PT[0][3]+PT[1][3])/a,(PT[0][4]+PT[1][4])/a,(PT[0][5]+PT[1][5])/a,(PT[0][6]+PT[1][6])/a,(PT[0][7]+PT[1][7])/a);}
   if(getenv("TIMES"))printf("paths %.1f, bringing %.1f s\n",(QT[0][0]+QT[1][0])/5.6e9,(QT[0][1]+QT[1][1])/5.6e9);if(getenv("TIMES"))printf("waves to grid %.1f, physics and present state %.1f, following the air %.1f, solve %.1f s\n",tP[0],tP[1],tP[2],tP[3]);
   return 0;}

@@ -253,6 +253,15 @@ def day(o,L=30):
     for k in range(5):x,p=dec(B,p);c.append((np.exp(x) if k==2 else x)[:,None])
     for v in range(4):x,p=dec(B,p);x=x.reshape(o['n3'],L,*x.shape[1:]);c.append(np.exp(x) if v==3 else x)
     R['columns']=np.concatenate(c,1);return R
+def day_pictures(us,D=None): # the columns of Rapid's first day, every 3 hours -> {hour since 1970: as now_picture gives it}, to guide the world run
+    from scipy.ndimage import map_coordinates
+    F=files('day',D)
+    if len(F)<3 or len({f['T'] for f in F})>1:return {}
+    T=F[0]['T'];X=[(f['at'],f['h'],day(f)['columns']) for f in F];hs=[h for h in range(max(x[1][0] for x in X),min(x[1][1] for x in X)+1) if (h+T)%3==0];O={};z=us.fixed()['z'];L=us.L;y,x=np.mgrid[0:us.NY,0:us.NX]/2.;up=lambda a:map_coordinates(a,[y,x],order=1,mode='nearest');c,e=np.cos(us.ROT),np.sin(us.ROT)
+    for h in hs:
+        a,w=blend([(at,c_[[q for q in range(r[0],r[1]+1) if (q+T)%3==0].index(h)]) for at,r,c_ in X]);k=w>.5;m={}
+        g=lambda b,d:up(np.where(w>.01,b,d));u,v=(np.stack([g(b,0) for b in a[5+n*L:5+(n+1)*L]]) for n in(1,2));O[int(T)+h]=(lambda a=a,g=g,u=u,v=v,w=w:{'ps':g(a[0],1e5),'T':np.stack([g(b,280.) for b in a[5:5+L]]),'u':u*c+v*e,'v':-u*e+v*c,'q':np.stack([g(b,1e-3) for b in a[5+3*L:]]),'z':z,'w':up(w)})
+    return O
 def long_us(us,ST,TH,cache,log=print,hours=48,env=None,D=None): # the forecast for the US of a long run: the first day from Rapid, the rest worked out at 6 miles from where Rapid ends. -> as us.run gives it, or an error that says why not
     import oc;from scipy.ndimage import map_coordinates
     F=files('day',D);G=files('end',D);T={f['T'] for f in F+G}

@@ -20,8 +20,10 @@ def tee(*a,**k): # stands in for print while "writes" lists its files, and notes
 def start(): # an empty copy that knows where the files are
     if not os.path.isdir(G+'/.git'):
         os.makedirs(G,exist_ok=True);git('init','-q');git('remote','add','origin',URL);git('config','remote.origin.promisor','true');git('config','remote.origin.partialclonefilter','blob:none');git('config','user.name','OLF');git('config','user.email','noreply@anthropic.com')
-def one(name,to): # one file of the branch with the runs
-    start();git('fetch','-q','--depth','1','--filter=blob:none','origin','+refs/heads/%s:refs/remotes/origin/%s'%(BR,BR),t=90);t=git('cat-file','blob','refs/remotes/origin/%s:%s'%(BR,name),t=90);open(to,'w').write(t);return len(t)
+def one(name,to,branch=BR): # one file of the branch with the runs, or of another
+    start();git('fetch','-q','--depth','1','--filter=blob:none','origin','+refs/heads/%s:refs/remotes/origin/%s'%(branch,branch),t=90);t=git('cat-file','blob','refs/remotes/origin/%s:%s'%(branch,name),t=90);open(to,'w').write(t);return len(t)
+def put(name,file,branch): # one file on a branch of its own, one commit that is replaced
+    start();b=git('hash-object','-w','--no-filters',os.path.abspath(file));t=git('mktree',inp='100644 blob %s\t%s\n'%(b,name));c=git('commit-tree',t,'-m',name+' '+dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%d %H:%M UTC'));git('push','-q','--force','origin','%s:refs/heads/%s'%(c,branch));return c
 def git(*a,inp=None,t=600,env=None):
     r=subprocess.run(['git','-C',G,*a],input=inp,capture_output=True,text=True,timeout=t,env={**os.environ,'GIT_TERMINAL_PROMPT':'0',**(env or {})})
     if r.returncode:raise RuntimeError('git %s: %s'%(a[0],r.stderr.strip()[-300:]))

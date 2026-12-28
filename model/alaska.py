@@ -1,7 +1,7 @@
 """The 6-mile model over Alaska, the Bering Sea and the Gulf of Alaska: 48 hours, six times a day, 45 minutes before the long runs, on a machine of its own (PART=alaska python3 all.py).
 Many storms and cold spells of the lower 48 start there. What this run sees at the hours when the long runs start (hand.json) goes into their global maps, as the picture of OLF-Rapid does over the lower 48.
 run(): forecast, maps for the page (out/ak.json), and the picture for the long runs (out/ak_hand.json). now_picture(): the picture for one hour, for us.into().
-python3 alaska.py twin, after everything is saved: does the picture help the lower 48 days later? Twice a day the same five-day forecast (32 miles) runs with it and without it, and both are held against the later maps made from observations (out/ak_twin.json)."""
+python3 alaska.py twin, after everything is saved: does the picture help the lower 48 days later? Twice a day the same five-day forecast (32 miles) runs without it, with it, and with it and guided by the forecasts of Rapid and Alaska on the way (guide.py). All are held against the later maps made from observations (out/ak_twin.json)."""
 import os,json,base64,zlib,importlib.util,time,datetime as dt,numpy as np
 W=os.path.dirname(os.path.abspath(__file__))+'/';G={};H0=dt.datetime(1970,1,1);iso=lambda h:(H0+dt.timedelta(hours=float(h))).strftime('%Y-%m-%dT%H:%M:%SZ')
 E={'BOXC':'60,-155','BOXN':'384x288','BOXF':'ak6_fixed.b64'};BOX=[-180,48,-122,73];SIZE=(290,220) # the page's map
@@ -22,6 +22,8 @@ class States(dict): # global states read when they are needed: all of them would
         return s.last[h]
 def run(ST,TH,tables,bal,cache,OUT,run_,an_,made,say):
     m=grid();t=time.time();f=m.run(ST,TH,tables,hours=int(os.environ.get('AKH',48)),balloons=bal,cache=cache+'/box',log=say);n=m.export(f,OUT+'ak.json',run=run_,an=an_,made=made);b=hand(m,f,TH,made,OUT+'ak_hand.json')
+    try:import guide;guide.save_alaska(f,TH,m.L)
+    except Exception as e:say('NOTE columns not kept for the test:',repr(e)[:120])
     p=f['SLP'][:,20:-20,20:-20];say('Alaska %.0f s'%(time.time()-t),'stopped at hour %s'%f['stopped'] if f['stopped'] else '',n//1024,'KB for the page, picture for the long runs',b//1024,'KB | deepest low now %.0f mb, in 24 hours %.0f, in 48 hours %.0f'%tuple(p[min(h,len(p)-1)].min() for h in(0,24,48)));return f
 def hand(m,f,TH,made,path): # pressure, temperature, wind (east, north) and moisture at every second point, 0, 3 and 6 hours after the start
     import rapid
@@ -51,19 +53,21 @@ def twin():
         for h in list(q['f']):
             if q['T']+int(h)>TH:continue
             f=q['f'].pop(h)
-            if q['T']+int(h)==TH:a,b=un(f[0]),un(f[1]);M['rows'].append([iso(q['T']),int(h),{n:[round(float(np.sqrt(((x[v]-now[v])[m]**2).mean())),2) for v in('p','t','u') for x in(a,b)] for n,m in k_.items()}])
+            if q['T']+int(h)==TH:X=[un(x) for x in f];M['rows'].append([iso(q['T']),int(h),{n:[round(float(np.sqrt(((x[v]-now[v])[m]**2).mean())),2) for v in('p','t','u') for x in X] for n,m in k_.items()}])
     M['pend']=[q for q in M['pend'] if q['f']];M['rows']=M['rows'][-600:]
     if TH%12==0 and not any(q['T']==TH for q in M['pend']):
         m=now_picture(TH,path=W+'out/ak_hand.json')
         if m is not None:
             S=(an,grid().into(an,m,share=float(os.environ.get('SHARE',.35))));R=[]
+            import guide,glob;gu,gh=guide.guide(TH,log=print);S+=(S[1],) if gh else ()
             for n,s in enumerate(S):
-                t=time.time();oc.run(s,z['TC'].astype(float),float(z['EH']),120,'tw',24);R.append({h:three(oc.load(W+'tw_%03d.bin'%h)) for h in(24,48,72,96,120)});print('twin',n,'%.0f s'%(time.time()-t),flush=True)
-            M['pend'].append({'T':TH,'f':{str(h):[base64.b64encode(oc.squeeze(r[h],{'p':.25,'t':.25,'u':.25})).decode() for r in R] for h in(24,48,72,96,120)}});d=[R[1][h]['p']-R[0][h]['p'] for h in(24,72,120)];print('pressure of the two apart after 1, 3, 5 days (lower 48): '+', '.join('%.2f'%np.sqrt((x[k_['lower 48']]**2).mean()) for x in d),'mb')
+                t=time.time();lt=lambda h,x:(gu(h,x),h%24 and os.remove(W+'tw_%03d.bin'%h))[0];oc.run(s,z['TC'].astype(float),float(z['EH']),120,'tw',3 if n==2 else 24,**(dict(guide=lt,gh=gh,env={'LATER':'24'}) if n==2 else {}));R.append({h:three(oc.load(W+'tw_%03d.bin'%h)) for h in(24,48,72,96,120)});print('twin',n,'%.0f s'%(time.time()-t),flush=True)
+            M['pend'].append({'T':TH,'f':{str(h):[base64.b64encode(oc.squeeze(r[h],{'p':.25,'t':.25,'u':.25})).decode() for r in R] for h in(24,48,72,96,120)}});d=[R[1][h]['p']-R[0][h]['p'] for h in(24,72,120)];print('pressure of the two apart after 1, 3, 5 days (lower 48): '+', '.join('%.2f'%np.sqrt((x[k_['lower 48']]**2).mean()) for x in d),'mb'+(' | with guidance: '+', '.join('%.2f'%np.sqrt(((R[2][h]['p']-R[0][h]['p'])[k_['lower 48']]**2).mean()) for h in(24,72,120)) if len(R)>2 else ''))
     M['pend']=M['pend'][-14:];json.dump(M,open(W+'out/ak_twin.json','w'));print('OK twin forecasts: %d waiting, %d checks'%(len(M['pend']),len(M['rows'])),os.path.getsize(W+'out/ak_twin.json')//1024,'KB')
-    for h in(24,48,72,96,120):
-        r=[x[2]['lower 48'] for x in M['rows'] if x[1]==h]
-        if r:a=np.mean(r,0);print('  day %d, lower 48, %d checks, miss without and with: pressure %.2f %.2f mb, temperature %.2f %.2f C, a mile up %.2f %.2f C'%(h//24,len(r),*a))
+    for N,what in((2,'without and with the picture of Alaska'),(3,'without, with the picture, and guided')):
+        for h in(24,48,72,96,120):
+            r=[x[2]['lower 48'] for x in M['rows'] if x[1]==h and len(x[2]['lower 48'])==3*N]
+            if r:a=np.mean(r,0);print('  day %d, lower 48, %d checks, miss %s: pressure %s mb, temperature %s C, a mile up %s C'%(h//24,len(r),what,*(' '.join('%.2f'%v for v in a[N*k:N*k+N]) for k in range(3))))
 if __name__=='__main__':
     import sys
     if sys.argv[1:]==['twin']:
