@@ -115,14 +115,21 @@ def run(states,t0,surface_reports,hours=48,balloons=None,warm=6,sfc=None,cache=N
     if radar and hs<0 and not BOXC and not os.environ.get('NORADAR'):
         try:
             import radar as rr;q=rr.fetch(t0,(NY,NX),ll2ij,(cache or '/tmp')+'/st4',log,grid=(LA,LO),pics=rr.pictures([W+'in/obs*',W+'obs_now*']))
-            if q is not None:tl=rr.after(t0,dt.datetime.now(dt.timezone.utc).replace(tzinfo=None),(LA,LO),(NY,NX),(cache or '/tmp')+'/st4',log) if hours>0 and not os.environ.get('NOTAIL') and not os.environ.get('NOWLIVE') and not os.environ.get('NOW') else None;rr.file(q,tag+'.rad',tl);env['RADAR']=tag+'.rad';env['RADTAIL']=str(tl[0] if tl else 0)
+            done=False
+            if USR=='3' and q is not None and not os.environ.get('NOECHO'): # Rapid: radar pictures too (echoes that never reach the ground, dry slots, where storms are moving)
+                try:
+                    import echo;ut=lambda h:dt.datetime(1970,1,1)+dt.timedelta(hours=float(h));nw=os.environ.get('NOW');nw=dt.datetime.strptime(nw,'%Y-%m-%dT%H:%M:%SZ') if nw else dt.datetime.now(dt.timezone.utc).replace(tzinfo=None);nh=min(-int(np.floor(hs)),len(q))
+                    ec=echo.slots(ut(t0),nh,nw if hours>0 and not os.environ.get('NOTAIL') else None,(LA,LO),(NY,NX),(cache or '/tmp')+'/echo',{k-len(q)+1:q[k] for k in range(len(q))},log,not os.environ.get('NOTRACK'))
+                    if ec:echo.file(ec,tag+'.rad');env['RADAR']=tag+'.rad';env.pop('RADTAIL',None);done=True
+                except Exception as e:log('NOTE radar pictures not used: '+repr(e)[:160])
+            if q is not None and not done:tl=rr.after(t0,dt.datetime.strptime(os.environ['NOW'],'%Y-%m-%dT%H:%M:%SZ') if os.environ.get('NOW') else dt.datetime.now(dt.timezone.utc).replace(tzinfo=None),(LA,LO),(NY,NX),(cache or '/tmp')+'/st4',log) if hours>0 and not os.environ.get('NOTAIL') and not os.environ.get('NOWLIVE') else None;rr.file(q,tag+'.rad',tl);env['RADAR']=tag+'.rad';env['RADTAIL']=str(tl[0] if tl else 0)
         except Exception as e:log('NOTE radar rain not used: '+repr(e)[:160])
     if fill:env['FILL']='1'
     out=None
     for step in(dt_,dt_*.6): # a run that breaks off is tried once more with shorter steps
         if os.path.exists(tag+'.all'):os.remove(tag+'.all')
         if step!=dt_:log('regional run broke off, once more with shorter steps');f=open(tag+'.in','r+b');f.seek(44);f.write(f4([step]));f.close()
-        r=subprocess.run([exe,tag+'.in',tag+'.out']+[tag+'.all'],capture_output=True,text=True,env={**{k:v for k,v in os.environ.items() if k not in('LAM','TCV')},'OMP_NUM_THREADS':os.environ.get('OMP_NUM_THREADS','2'),'OMP_WAIT_POLICY':'passive',**(env or {})});log(r.stdout.strip()[-6000:]+r.stderr[-500:]);a=np.fromfile(tag+'.out','<f4').reshape(-1,1+len(NAMES)*NX*NY);n=len(a)
+        r=subprocess.run([exe,tag+'.in',tag+'.out']+[tag+'.all'],capture_output=True,text=True,env={**({} if USR=='3' else {'HEAT':'.25','WET':'2000','EVA':'0'}),**{k:v for k,v in os.environ.items() if k not in('LAM','TCV')},'OMP_NUM_THREADS':os.environ.get('OMP_NUM_THREADS','2'),'OMP_WAIT_POLICY':'passive',**(env or {})});log(r.stdout.strip()[-6000:]+r.stderr[-500:]);a=np.fromfile(tag+'.out','<f4').reshape(-1,1+len(NAMES)*NX*NY);n=len(a)
         if out is None or n>len(out):out=a
         if r.returncode==0:break
         if r.returncode in(1,2,4):raise RuntimeError('regional model: code %d %s'%(r.returncode,r.stderr[-300:]))

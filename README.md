@@ -18,3 +18,5 @@ A weather model powered by Opus that learns, run after run. Short term hourly ru
 | Two weeks | world | 32 miles | 14 days |
 
 The model starts from observations (stations, ships, balloons, planes, satellites, radar), works out the weather itself, and compares each run with what happened to correct the next ones.
+
+Rapid (3 miles, every hour) also looks at the radar pictures of the last hours and the weather satellites: it follows where the storms are heading (`model/echo.py`), sees rain that dries up before it reaches the ground, and finds dry slots (`model/vapor.py`).

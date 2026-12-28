@@ -329,7 +329,12 @@ def main():
     except Exception as e:say('NOTE no review this hour:',repr(e)[:160])
     if T%3==2 and st.get('h2')==T-2 and st['h']>T-2:st={**st,'h':st['h2'],'s':st['s2']} # the long run that follows starts two hours earlier: go that far back, so that it finds its first hour here
     age=T-st['h'] if st else 99;env={'COLS':'4','COLOFF':str(T%3),'DUMP0':'-2'}
-    if 1<=age<=6:S=-int(age);initfile(b64d(st['s']),us.L,W+'init.raw',us.fixed()['z']);env['INIT']=W+'init.raw';say('goes on from its own state of',iso(st['h']))
+    if 1<=age<=6:
+        S=-int(age);initfile(b64d(st['s']),us.L,W+'init.raw',us.fixed()['z']);env['INIT']=W+'init.raw';say('goes on from its own state of',iso(st['h']))
+        if not os.environ.get('NOVAP'): # what the weather satellites see of dry slots and moisture aloft
+            try:
+                import vapor;vapor.correct(W+'init.raw',us,H0+dt.timedelta(hours=st['h']),CD+'/goes',say)
+            except Exception as e:say('NOTE satellite vapour not used:',repr(e)[:160])
     else:S=max(max([h for h in E if h<=-3] or [min(E)]),-6);say('no fresh state of its own: starts from the long run,',S,'hours')
     S=min(S,-2) if 'INIT' not in env else S;env['DUMP0']=str(max(S,-2))
     os.environ.setdefault('DT3','45' if 4<now.month<10 else '60');dt_=float(os.environ['DT3']) # strong storms rise too fast for the long step

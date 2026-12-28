@@ -134,11 +134,28 @@ static void tri(int kt,float (*a)[NX],float (*b)[NX],float (*c)[NX],float (*x)[N
   for(int k=kt+1;k<L;k++)S_ FI{float d=1/(b[k][i]-a[k][i]*e[k-1][i]);e[k][i]=c[k][i]*d;x[k][i]=(x[k][i]-a[k][i]*x[k-1][i])*d;}for(int k=L-2;k>=kt;k--)S_ FI x[k][i]-=e[k][i]*x[k+1][i];}
 static float P_SKIN=12,P_CZIL=.1,P_TAIL=8,P_LAM=150,P_AUT=1,P_RS=1,P_CU=1;
 /* radar: in the hours before the start the rain that fell is known. Where the model rains less than the radar saw, the column is moistened and warmed as rain would; where it rains and the radar saw none, its cloud is dried out */
-static float (*rad_)[NY][NX],(*rnow)[NX];static int nrad;static float rtail=0; /* hours after the start with radar */static A2 rmod;static float P_RAD=1;
-static void radar(int j,float d,float T[L][NX],float p[L][NX],float dp[L][NX]){S_ for(int i=3;i<NX-3;i++){float o=rnow[j][i],m=rmod[j][i];if(o<0)continue;o/=3600;
-  if(o>.25f/3600&&o>1.1f*m){float w=(o-m)/o*P_RAD,need=MIN(o-m,12.f/3600);float s=0,ph[L];for(int k=0;k<L;k++){float x=p[k][i]/ps[j][i];ph[k]=x>.35f&&x<.93f?sinf(3.14159f*(x-.35f)/.58f):0;s+=ph[k]*dp[k][i]/GR;}
-    for(int k=0;k<L;k++)if(ph[k]>0){float q=qv[j][k][i],Qx=.98f*qsm(T[k][i],p[k][i]);if(Qx>q){float dq=(Qx-q)*w*MIN(1.f,2*ph[k])*d/2000;qv[j][k][i]=q+dq;}T[k][i]+=LV*need*w*.25f*ph[k]/(s*CP)*d;}}
-  else if(m>o+.15f/3600&&m>1.3f*o&&land[j][i]>.5f){float w=(m-o)/m*P_RAD;if(T2[j][i]<274.5f)w*=.3f;if(lon[j][i]<-105)w*=.3f;for(int k=0;k<L;k++)if(p[k][i]<ps[j][i]-4e3f&&p[k][i]>2.5e4f){float q=qv[j][k][i],Qx=.85f*qsm(T[k][i],p[k][i]);if(q>Qx)qv[j][k][i]=q-(q-Qx)*w*d/1500;float f=1-w*d/1500;qc[j][k][i]*=f;qr[j][k][i]*=f;qs[j][k][i]*=f;}}}}
+static float (*rad_)[NY][NX],(*rnow)[NX],(*aloft)[NX],(*noecho)[NX],(*etop)[NX],(*dries)[NX],rwt=1,*slot_;static int nrad,nslot;static float rtail=0; /* hours after the start with radar */static A2 rmod;static float P_RAD=1,P_VIR=1,P_SLOT=1,P_EVA=.7f,P_EVR=.3f,P_HEAT=.5f,P_WET=1200;
+/* with the radar pictures (echo.py) three kinds of "no rain at the ground" are told apart:
+   echo aloft, dry below (rain or snow that dries up on its way down): the cloud up there is real and stays or is moistened, up to the top of the echo; rain that the model brings down anyway is dried up in the air under it
+   no echo at all (dry slot, clear air): the model's rain and snow go, also those aloft that never reach its ground, and the air that made them is dried a little
+   nothing known from pictures: as before */
+static void radar(int j,float d,float T[L][NX],float p[L][NX],float dp[L][NX],float z[L][NX]){S_ for(int i=3;i<NX-3;i++){float o=rnow[j][i],m=rmod[j][i],W=P_RAD*rwt,a=aloft?aloft[j][i]:0,c=noecho?noecho[j][i]:0,tp=etop&&etop[j][i]>.3f?MAX(etop[j][i]*1000-zs[j][i],1500.f):0;int seen=o>=0;
+  if(aloft&&a>.05f&&tp>0&&(!seen||o<.3f)){float zb=MAX(1800.f,tp-4500.f),w=a*P_VIR*rwt; /* cloud and falling snow or rain between these heights */
+    for(int k=0;k<L;k++)if(z[k][i]>zb&&z[k][i]<tp+300){float q=qv[j][k][i],Qx=.97f*qsm(T[k][i],p[k][i]);if(Qx>q)qv[j][k][i]=q+(Qx-q)*w*MIN(1.f,(z[k][i]-zb)/600)*d/2400;}}
+  if(aloft){ /* water that dries up on its way down cools the air it falls through and makes it moister: all of it under an echo that never reaches the ground, a part of what the model's own rain lacks otherwise */
+    float ra=0,hi=2500,lo_=0;if(tp>0&&a>.05f&&(!seen||o<.3f)){ra=dries[j][i]*P_EVA*(seen?1-o/.3f:.5f);hi=MAX(2200.f,tp-4500.f);lo_=500;}else if(o>.25f&&o>m*3600)ra=(o-m*3600)*P_EVR;
+    if(ra>.02f){float s=0,g[L];for(int k=0;k<L;k++){g[k]=z[k][i]<hi&&z[k][i]>lo_?MAX(.93f*qsm(T[k][i],p[k][i])-qv[j][k][i],0.f):0;s+=g[k]*dp[k][i]/GR;}
+      if(s>1e-4f){float f=MIN(ra/3600*rwt/s,1/2400.f)*d;for(int k=0;k<L;k++)if(g[k]>0){qv[j][k][i]+=f*g[k];T[k][i]-=(T[k][i]<272?LV+LF:LV)/CP*f*g[k];}}}}
+  if(aloft&&c>.5f){float w=(c-.5f)*2*P_SLOT*rwt;for(int k=0;k<L;k++)if(p[k][i]>2e4f&&z[k][i]>300){float r=(qr[j][k][i]+qs[j][k][i])*p[k][i]/(R*T[k][i]);if(r>3e-5f){float f=1-w*d/1200,q=qv[j][k][i],Qx=.93f*qsm(T[k][i],p[k][i]);qr[j][k][i]*=f;qs[j][k][i]*=f;if(q>Qx)qv[j][k][i]=q-(q-Qx)*w*d/1800;}}}
+  if(!seen)continue;o/=3600;
+  if(o>.25f/3600&&o>1.1f*m){float w=(o-m)/o*W,need=MIN(o-m,12.f/3600);float s=0,ph[L];for(int k=0;k<L;k++){float x=p[k][i]/ps[j][i];ph[k]=x>.35f&&x<.93f?sinf(3.14159f*(x-.35f)/.58f):0;if(tp>0&&z[k][i]>MAX(tp,3000.f)+500)ph[k]=0;s+=ph[k]*dp[k][i]/GR;}
+    if(s>0)for(int k=0;k<L;k++)if(ph[k]>0){float q=qv[j][k][i],Qx=.98f*qsm(T[k][i],p[k][i]);if(Qx>q){float dq=(Qx-q)*w*MIN(1.f,2*ph[k])*d/P_WET;qv[j][k][i]=q+dq;}T[k][i]+=LV*need*w*P_HEAT*ph[k]/(s*CP)*d;}}
+  else if(m>o+.15f/3600&&m>1.3f*o&&(land[j][i]>.5f||c>.5f)){float w=(m-o)/m*W;if(T2[j][i]<274.5f)w*=.3f+.7f*c;if(lon[j][i]<-105)w*=.3f+.7f*c;
+    if(a>.3f&&P_VIR>0){for(int k=0;k<L;k++)if(z[k][i]>80&&z[k][i]<2500){float q=qv[j][k][i],Qx=.72f*qsm(T[k][i],p[k][i]);if(q>Qx)qv[j][k][i]=q-(q-Qx)*w*d/1500;}}
+    else for(int k=0;k<L;k++)if(p[k][i]<ps[j][i]-4e3f&&p[k][i]>2.5e4f){float q=qv[j][k][i],Qx=.85f*qsm(T[k][i],p[k][i]);if(q>Qx)qv[j][k][i]=q-(q-Qx)*w*d/1500;float f=1-w*d/1500;qc[j][k][i]*=f;qr[j][k][i]*=f;qs[j][k][i]*=f;}}}}
+static void radtime(void){ /* which piece of time the radar maps are for */
+  if(nslot){rnow=aloft=noecho=etop=dries=0;for(int n=0;n<nslot;n++)if(tnow>=slot_[3*n]-1e-6&&tnow<slot_[3*n+1]-1e-6){rnow=rad_[5*n];aloft=rad_[5*n+1];noecho=rad_[5*n+2];etop=rad_[5*n+3];dries=rad_[5*n+4];rwt=slot_[3*n+2];}return;}
+  int nb=nrad-(rtail>0),q=(int)floor(tnow+nb+1e-6);rnow=tnow<-1e-6?(q>=0&&q<nb?rad_[q]:0):tnow<rtail-1e-6?rad_[nb]:0;}
 static void physrow(int j,float d,int cu){
   static _Thread_local R3 T,p,dp,ex,z,uc,vc,tl,qt,rho,Km,Kh,a,b,c,ah,bh,ch,N2,th0,qi;static _Thread_local float zh[L+1][NX],pi_[L+1][NX];R1 psr,thv0,wsp,rib,cdm,cdh,H,E,us_,hp,ztop;
   S_ FI{psr[i]=ps[j][i];zh[L][i]=0;}
@@ -191,7 +208,7 @@ static void physrow(int j,float d,int cu){
    tri(0,am,b,cm_,uc);tri(0,am,b,cm_,vc);tri(0,ah,bh,ch,tl);tri(0,ah,bq,ch,qt);
    FK S_ FI{float q=qc[j][k][i],qn=q;/* the cloud water keeps its share, condensation below sorts it out */qv[j][k][i]=MAX(qt[k][i]-qn,1e-8f);qc[j][k][i]=MIN(qn,qt[k][i]);T[k][i]=(tl[k][i]+LV/CP*qc[j][k][i]/ex[k][i])*ex[k][i];}
    FK S_ FI{tu[j][k][i]=uc[k][i]-uo[k][i];tv[j][k][i]=vc[k][i]-vo[k][i];}}
-  R1 rb;S_ FI rb[i]=rain[j][i];if(rnow)radar(j,d,T,p,dp);
+  R1 rb;S_ FI rb[i]=rain[j][i];if(rnow)radar(j,d,T,p,dp,z);
   if(smo){static _Thread_local R3 bs,xs;FK S_ FI{float g=d*GR/dp[k][i];bs[k][i]=1+g*((k?Kh[k-1][i]:0)+(k<L-1?Kh[k][i]:rho[k][i]*(land[j][i]>.5f?.0015f:.0005f)));xs[k][i]=sk[j][k][i];}
     for(int i=3;i<NX-3;i++)if(src_[j][i]>0){float hl=fmodf(hourUTC+lon[j][i]/15+48,24),y=(hl-15.5f)/3.5f,e=src_[j][i]*(.35f+1.65f*expf(-.5f*y*y))/.953f*d,hi_=hp[i]<300?300:hp[i],up=frp[j][i]>300?.4f:frp[j][i]>50?.25f:.1f,top=1.4f*hi_+400,m0=0,m1=0;/* fires burn most in the afternoon; the hottest lift part of their smoke above the mixed layer */for(int k=0;k<L;k++){float m=dp[k][i]/GR;if(z[k][i]<hi_)m0+=m;else if(z[k][i]<top)m1+=m;}
       if(m1<=0)up=0;for(int k=0;k<L;k++){if(z[k][i]<hi_)xs[k][i]+=e*(1-up)/m0;else if(z[k][i]<top)xs[k][i]+=e*up/m1;}}
@@ -447,12 +464,12 @@ static void keepfed(const char*fn,int ns){A3*X[]={u,v,th,qv};float*b=al(4*sizeof
 static void state_at(double t){float w=CLIP((t-gtimes[b0])/(gtimes[b0+1]-gtimes[b0]),0.,1.);PAR for(int j=0;j<NY;j++){FK for(int i=0;i<NX;i++){u[j][k][i]=(1-w)*Bu[0][j][k][i]+w*Bu[1][j][k][i];v[j][k][i]=(1-w)*Bv[0][j][k][i]+w*Bv[1][j][k][i];th[j][k][i]=(1-w)*Bt[0][j][k][i]+w*Bt[1][j][k][i];qv[j][k][i]=(1-w)*Bq[0][j][k][i]+w*Bq[1][j][k][i];}for(int i=0;i<NX;i++)ps[j][i]=(1-w)*Bp[0][j][i]+w*Bp[1][j][i];}}
 int main(int ac,char**av){if(ac==2&&!strcmp(av[1],"rad")){radtest();return 0;}if(ac<3)return 1;
 #define EV(n,x) if(getenv(n))x=atof(getenv(n));
-  EV("SKIN",P_SKIN)EV("CZIL",P_CZIL)EV("TAIL",P_TAIL)EV("LAM",P_LAM)EV("AUT",P_AUT)EV("RS",P_RS)EV("CU",P_CU)EV("LT",P_LT)EV("LP",P_LP)EV("RADW",P_RAD)EV("DBGT",dbgt)EV("RADTAIL",rtail)EV("COLS",cstr)EV("COLOFF",coff)EV("DUMP0",dmp0)
+  EV("SKIN",P_SKIN)EV("CZIL",P_CZIL)EV("TAIL",P_TAIL)EV("LAM",P_LAM)EV("AUT",P_AUT)EV("RS",P_RS)EV("CU",P_CU)EV("LT",P_LT)EV("LP",P_LP)EV("RADW",P_RAD)EV("VIRGA",P_VIR)EV("SLOT",P_SLOT)EV("EVA",P_EVA)EV("EVR",P_EVR)EV("HEAT",P_HEAT)EV("WET",P_WET)EV("DBGT",dbgt)EV("RADTAIL",rtail)EV("COLS",cstr)EV("COLOFF",coff)EV("DUMP0",dmp0)
   fin=fopen(av[1],"rb");fo=fopen(av[2],"wb");if(!fin||!fo)return 1;float hd[16];rd(hd,16);if((int)hd[0]!=NX||(int)hd[1]!=NY||(int)hd[2]!=L){fprintf(stderr,"grid does not match\n");return 1;}
   NG=hd[3];GNX=hd[4];GNY=hd[5];NT_=hd[6];double hs=hd[7],he=hd[8],utc0=hd[9],doy0=hd[10];dt=hd[11];DX=hd[12];nob=hd[13];nbo=hd[14];float feedh=hd[15];nsub=2*(int)ceil(dt/(DX/9656*15)/2-1e-3);nsub=MAX(nsub,4);n0sub=MAX((int)ceil(nsub/3.-1e-3),2);float cf[4];rd(cf,4);C0=cf[0];C1=cf[1];C2=cf[2];C3=cf[3];rd(A,L+1);rd(B,L+1);gsh=al((NG+1)*4);rd(gsh,NG+1);rd(gtimes,NT_);Gz=al((size_t)GNX*GNY*4);rd(Gz,GNX*GNY);
   float*F2[]={mm[0],fc[0],zs[0],land[0],z0m[0],veg[0],sd[0],sa[0],lat[0],lon[0],sst[0],ice[0],swe[0],tdeep[0],Tg1[0],wet[0],gj[0],gi[0]};for(int q=0;q<18;q++)rd(F2[q],G2);
   ob=al((nob+1)*sizeof(Ob));rd(ob,nob*10);bo=al((nbo+1)*sizeof(Bal));rd(bo,nbo*68);gpos=ftell(fin);
-  if(getenv("RADAR")){FILE*q=fopen(getenv("RADAR"),"rb");float n=0;if(q){if(fread(&n,4,1,q)==1&&n>0&&n<13){rad_=al((size_t)n*G2*4);if(fread(rad_,4,(size_t)n*G2,q)==(size_t)n*G2)nrad=n;}fclose(q);}printf("radar hours %d\n",nrad);}
+  if(getenv("RADAR")){FILE*q=fopen(getenv("RADAR"),"rb");float n=0;if(q){if(fread(&n,4,1,q)==1&&n<0&&n>-60){int k=-n;slot_=malloc(12*k);rad_=al((size_t)5*k*G2*4);if(slot_&&fread(slot_,12,k,q)==k&&fread(rad_,4,(size_t)5*k*G2,q)==(size_t)5*k*G2)nrad=nslot=k;}else if(n>0&&n<13){rad_=al((size_t)n*G2*4);if(fread(rad_,4,(size_t)n*G2,q)==(size_t)n*G2)nrad=n;}fclose(q);}printf("radar hours %d\n",nrad);}
   if(getenv("CURU")){FILE*q=fopen(getenv("CURU"),"rb");if(q){cx=al(G2*4);cy=al(G2*4);cur=fread(cx,4,G2,q)==G2&&fread(cy,4,G2,q)==G2;fclose(q);}printf("currents %d\n",cur);}
   float smh=99;if(getenv("SMOKE")){FILE*q=fopen(getenv("SMOKE"),"rb");if(q){src_=al(G2*4);frp=al(G2*4);if(fread(&smh,4,1,q)==1&&fread(src_,4,G2,q)==G2&&fread(frp,4,G2,q)==G2){smo=1;if(smh<90){AL(smi);if(fread(smi,4,(size_t)G2*L,q)!=(size_t)G2*L)smh=99;}}fclose(q);}printf("smoke %d, old smoke from hour %.0f\n",smo,smh);}
   if(smo&&getenv("SMB")){FILE*q=fopen(getenv("SMB"),"rb");float n=0;if(q){if(fread(&n,4,1,q)==1&&n>0&&n<40&&fread(smbt,4,n,q)==(size_t)n){size_t m=(size_t)n*(L/2)*(NY/8)*(NX/8);smb=al(m*4);if(fread(smb,4,m,q)==m)nsmb=n;}fclose(q);}printf("smoke at the edge: %d maps\n",nsmb);}
@@ -465,7 +482,7 @@ int main(int ac,char**av){if(ac==2&&!strcmp(av[1],"rad")){radtest();return 0;}if
    /* SAVE: hour=file,hour=file */
   if(getenv("FILL")){ /* no run: only the columns of the global maps on this grid */for(int h=(int)hs;h<=(int)he;h++)if(((h+coff)%3+3)%3==0){bounds(h);state_at(h);FI for(int j=0;j<NY;j++){float P=ps[j][i];T2[j][i]=th[j][L-1][i]*powf(P*1e-5f,KAP);Q2[j][i]=qv[j][L-1][i];U10[j][i]=.7f*u[j][L-1][i];V10[j][i]=.7f*v[j][L-1][i];}columns(av[3]);}printf("OK\n");return 0;}
   int n1=(int)((he-hs)*3600/dt+.5),per=(int)(3600/dt+.5),nf=(int)(feedh*3600/dt+.5),left=0;
-  for(int n=0;n<=n1;n++){tnow=hs+n*dt/3600;hourUTC=fmod(utc0+tnow+2400,24);doy=doy0+tnow/24;bounds(tnow);if(nrad){int nb=nrad-(rtail>0),q=(int)floor(tnow+nb+1e-6);rnow=tnow<-1e-6?(q>=0&&q<nb?rad_[q]:0):tnow<rtail-1e-6?rad_[nb]:0;}
+  for(int n=0;n<=n1;n++){tnow=hs+n*dt/3600;hourUTC=fmod(utc0+tnow+2400,24);doy=doy0+tnow/24;bounds(tnow);if(nrad)radtime();
     if(n%per==0&&smo){int h=(int)floor(tnow+.5);if(smh<90&&(h==(int)smh||(n==0&&smh<=h))){memcpy(sk,smi,sizeof(A3));smh=99;}if(ac>3&&(h==0||h==6)&&getenv("SMOUT")){FILE*q=fopen(getenv("SMOUT"),h?"ab":"wb");static float o[L/2][NY/2][NX/2];memset(o,0,sizeof o);for(int k=0;k<L;k++)for(int y=0;y<NY;y++)for(int x=0;x<NX;x++)o[k/2][y/2][x/2]+=.125f*sk[y][k][x];if(q){fwrite(o,sizeof o,1,q);fclose(q);}}}
     if(n%per==0&&getenv("INIT")&&fabs(tnow-inh)<.01)printf("kept state at %+.0f h: %s\n",tnow,keepload(getenv("INIT"))?"read":"NOT READ");
     if(n%per==0&&getenv("SAVE")){char b[1500],*q;strncpy(b,getenv("SAVE"),1499);b[1499]=0;for(q=strtok(b,",");q;q=strtok(0,",")){char*e=strchr(q,'=');if(e&&fabs(tnow-atof(q))<.01)keepsave(e+1);}}
