@@ -26,7 +26,7 @@ const more=async(db,r,D,o)=>{try{const s=await db.doc('us/uruns').get(),L=(s.exi
 O.runs={name,get cur(){return A},get all(){return L},
   // the name of the newest run, the one the page itself shows
   now:()=>O.c?name(O.c.made||O.c.an):null,
-  list:async db=>{const s=await db.doc('core/runs').get(),R=s.exists&&Array.isArray(s.data().runs)?s.data().runs:[];return L=R.filter(ok).map(r=>({...r,t:Date.parse(r.made),end:r.start+120*H36})).sort((a,b)=>b.t-a.t)},
+  list:async db=>{const s=await db.doc('core/runs').get(),R=s.exists&&Array.isArray(s.data().runs)?s.data().runs:[];return L=R.filter(r=>ok(r)&&!O.held?.(r.made)).map(r=>({...r,t:Date.parse(r.made),end:r.start+120*H36})).sort((a,b)=>b.t-a.t)},
   open:async(db,id)=>{const r=L.find(r=>r.id===id);if(!r)throw Error('no such run');if(kept.has(id))return kept.get(id);const P=await Promise.all(Array.from({length:r.parts},(_,i)=>db.doc('arch/'+id+'_'+i).get()));if(P.some(p=>!p.exists||p.data().id!==id))throw Error('run is not complete');const D=JSON.parse(P.map(p=>p.data().s).join('')),o={id,t:r.t,name:name(r.t),start:r.start,run:Date.parse(D.run),an:Date.parse(D.an),models:D.models||{},sys:D.sys,late:r.late};
     for(const v of'TUPRH'){o[v]=[];for(const u of D[v])o[v].push(typeof u==='string'&&u.startsWith('data:image/')?await dec(u):null)}for(let k=3;k<20;k++)if(!o.H[k]&&o.H[k-1]&&o.H[k+1]){const a=o.H[k-1],b=o.H[k+1],d=new Uint8Array(a.d.length);for(let i=0;i<d.length;i++)d[i]=(a.d[i]+b.d[i])/2;o.H[k]={w:a.w,h:a.h,d}}for(const a of o.R)if(a)for(let i=0;i<a.d.length;i++)if(a.d[i]<7)a.d[i]=0;await more(db,r,D,o);kept.set(id,o);if(kept.size>3)kept.delete(kept.keys().next().value);return o},
   use:r=>{A=r;O.rev=(O.rev||0)+1}};
