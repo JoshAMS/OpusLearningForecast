@@ -43,6 +43,11 @@ def satellite(st0,da,cv2,np,oc,warn): # temperatures measured by the AIRS satell
                 if np.isfinite(tr).any() and not lo<np.nanmean(tr)<hi:continue
                 da.SAT[('T',p,d,hN[0])]=v
     return n
+def noaa(since,TH,cache,say): # the balloons that Germany's feed does not carry: most of China and India, many of Russia, South America and Africa
+    if os.environ.get('NORAOB'):return []
+    try:
+        import raob;n=hf(NOW)-2.9 if os.environ.get('NOW') or os.environ.get('NOWLIVE') else TH;return raob.fetch(since-15,min(TH,n),cache+'/raob',say)
+    except Exception as e:say('NOTE balloons of the world not read:',repr(e)[:160]);return []
 PART=os.environ.get('PART','world') # one run is split over three machines: world (reports, start, five days at 16 miles, all that is learned), us (the 6-mile US model and the hurricane boxes, inside its own 32-mile forecast), long (two weeks)
 def main():
     import numpy as np,cv2,warnings;warnings.filterwarnings('ignore');import oc,da,oi,obs,dec,learn,winds,metar;from oc import S,LA,LO,CO,L,TCL,ZH,half,tohalf,onp,slp,zp,run,load,qsat,SF,G,KAP
@@ -53,7 +58,7 @@ def main():
     q16=oc.squeeze;pack=lambda b:base64.b64encode(b).decode();unz=lambda s:oc.unsqueeze(base64.b64decode(s))
     C=unz(old['state']);C['q']=np.exp(C.pop('lq'));C0=C;C=oc.regrid(C);t=old['h'];say('running state is from',iso(t))
     # ---- newest reports ----
-    tab={int(k):obs.unpack(v) for k,v in old['surf'].items()};bal={int(k):v for k,v in old['bal'].items()};R=obs.fetch(os.environ.get('CACHE') or W+'dl',max(old['seen'],hf(NOW)-47),hf(NOW),lambda *a:say(*a));nb=obs.balloons(R['rs']);ns=obs.surface(R['sy'],R['sh'])
+    tab={int(k):obs.unpack(v) for k,v in old['surf'].items()};bal={int(k):v for k,v in old['bal'].items()};R=obs.fetch(os.environ.get('CACHE') or W+'dl',max(old['seen'],hf(NOW)-47),hf(NOW),lambda *a:say(*a));R['rs']=list(R['rs'])+noaa(max(old['seen'],hf(NOW)-47),TH,os.environ.get('CACHE') or W+'dl',say);nb=obs.balloons(R['rs']);ns=obs.surface(R['sy'],R['sh'])
     for h,v in ns.items():tab[h]=obs.merge(tab.get(h),v)
     num=lambda x:sum(z is not None and z==z for l in x[4] for z in l)
     for h,v in nb.items():

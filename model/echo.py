@@ -4,7 +4,7 @@
 slots(...) -> pieces of time, each with five maps on the model's grid: rain (mm an hour, -1 unknown), share with echo aloft, share without any echo, top of the echo (km above sea), what falls up there (mm an hour). file() writes them for us.c"""
 import numpy as np,os,re,urllib.request,gzip,datetime as dt,radar as rr
 from scipy.ndimage import map_coordinates,gaussian_filter,maximum_filter
-H0=dt.datetime(1970,1,1);U='https://mrms.ncep.noaa.gov/2D/%s/';_L={}
+H0=dt.datetime(1970,1,1);U='https://mrms.ncep.noaa.gov/2D/%s/';_L={};KM=4.83 # KM: size of the model's cells, set by whoever calls (4.83 km Rapid, 9.66 km the long run)
 def names(prod): # {time: file} of the last day
     if prod not in _L:
         b=urllib.request.urlopen(U%prod,timeout=60).read().decode('latin1');_L[prod]={dt.datetime.strptime(m,'%Y%m%d-%H%M%S'):n for n,m in re.findall(r'"(MRMS_%s_[\d.]+_(\d{8}-\d{6})\.grib2\.gz)"'%prod,b)}
@@ -17,7 +17,7 @@ def pic(prod,t,cache,tol=4): # the picture nearest to t, not later than a minute
     if not os.path.exists(f):b=urllib.request.urlopen(U%prod+n,timeout=60).read();gzip.decompress(b);open(f,'wb').write(b)
     h=E.codes_new_from_message(gzip.decompress(open(f,'rb').read()));v=E.codes_get_array(h,'values').astype(np.float32);E.codes_release(h);return v.reshape(3500,7000)
 def cells(v,grid,shape,known): # means over the model's cells; v already without missing values. known: share that must be seen
-    s=3;c=lambda a:a[:3500//s*s,:7000//s*s].reshape(3500//s,s,7000//s,s).mean((1,3));q=[(55-grid[0])*100/s-.5,(grid[1]+130)*100/s-.5];return map_coordinates(c(v),q,order=1,cval=0).astype(np.float32),map_coordinates(c(known.astype(np.float32)),q,order=1,cval=0)>.6
+    s=3 if KM<7 else 7;c=lambda a:a[:3500//s*s,:7000//s*s].reshape(3500//s,s,7000//s,s).mean((1,3));q=[(55-grid[0])*100/s-.5,(grid[1]+130)*100/s-.5];return map_coordinates(c(v),q,order=1,cval=0).astype(np.float32),map_coordinates(c(known.astype(np.float32)),q,order=1,cval=0)>.6
 def look(t,grid,shape,cache,rate=True): # one moment: rain rate, echo strength (dBZ), top (km), seen
     Z=pic('MergedReflectivityQCComposite',t,cache);Q=pic('RadarQualityIndex',t,cache,8);T=pic('EchoTop_18',t,cache);kn=(Z>-900)&(Q>=.3)
     z,ok=cells(np.where(Z>-30,10**(Z/10),0),grid,shape,kn);has=T>0;top,_=cells(np.where(has,T,0),grid,shape,kn);sh,_=cells(has*1.,grid,shape,kn);r=None
@@ -31,11 +31,11 @@ def flow(a,b): # movement from picture a to picture b, in cells
 def motion(P,step): # P: pictures, oldest first, step minutes apart. -> cells a minute, smooth
     S=0;W=0
     for k in range(len(P)-1):
-        v,w=flow(P[k],P[k+1]);sp=np.hypot(v[...,0],v[...,1])*4.8/step*60;w=w*(sp<160)*(k+1);S=S+v/step*w[...,None];W=W+w # faster than 160 km/h: not a movement
+        v,w=flow(P[k],P[k+1]);sp=np.hypot(v[...,0],v[...,1])*KM/step*60;w=w*(sp<160)*(k+1);S=S+v/step*w[...,None];W=W+w # faster than 160 km/h: not a movement
     m=np.array([(S[...,q]).sum()/max(W.sum(),1) for q in(0,1)]);out=[]
     for q in(0,1):
         s=W.max()*.004+1e-6;x=np.zeros_like(W)
-        n1,d1=gaussian_filter(S[...,q],14),gaussian_filter(W,14);n2,d2=gaussian_filter(S[...,q],45),gaussian_filter(W,45);wide=(n2+s*m[q])/(d2+s);out.append((n1+s*8*wide)/(d1+s*8))
+        g1,g2=14*4.83/KM,45*4.83/KM;n1,d1=gaussian_filter(S[...,q],g1),gaussian_filter(W,g1);n2,d2=gaussian_filter(S[...,q],g2),gaussian_filter(W,g2);wide=(n2+s*m[q])/(d2+s);out.append((n1+s*8*wide)/(d1+s*8))
     return np.stack(out,-1),W.sum()
 def carry(f,V,minutes,order=1,cval=0.):
     ny,nx=f.shape;J,I=np.mgrid[:ny,:nx].astype(float);y,x=J-V[...,1]*minutes,I-V[...,0]*minutes
@@ -44,9 +44,9 @@ def carry(f,V,minutes,order=1,cval=0.):
 def ahead(t0,now,grid,shape,cache,log=print,far=90): # carries the newest pictures on. -> slots after the newest picture
     n=(now-dt.timedelta(minutes=4)).replace(second=0,microsecond=0);n-=dt.timedelta(minutes=n.minute%2);P=[look(n-dt.timedelta(minutes=m),grid,shape,cache,rate=m in(0,30)) for m in(50,40,30,20,10,0)]
     V0,_=motion(P[:3],10);e=carry(np.clip(P[2]['z'],0,60),V0,30);o=np.clip(P[5]['z'],0,60);p=np.clip(P[2]['z'],0,60);k=P[5]['ok']&P[2]['ok']&((o>5)|(e>5)|(p>5))
-    if k.sum()<300:log('storm tracking: next to no echoes');good=still=0
+    if k.sum()<300*(4.83/KM)**2:log('storm tracking: next to no echoes');good=still=0
     else:good,still=[float(np.corrcoef(x[k],o[k])[0,1]) for x in(gaussian_filter(e,1),gaussian_filter(p,1))]
-    V,w=motion(P[2:],10);sp=np.hypot(V[...,0],V[...,1])*60*3 # miles an hour on the 3-mile grid
+    V,w=motion(P[2:],10);sp=np.hypot(V[...,0],V[...,1])*60*KM/1.609 # miles an hour
     q=float(np.clip(good,0,.95));S=[];z=P[5];lead0=(n-t0).total_seconds()/60;m=0
     if q>.3:
         while m<far:
@@ -69,7 +69,7 @@ def slots(t0,hours,now,grid,shape,cache,rain=None,log=print,nowcast=True): # t0:
         S.append((h-1.,float(h),1.,r,*K))
     e=0.
     if now is not None:
-        for k in range(1,5): # since the start: every quarter of an hour
+        for k in range(1,17): # since the start: every quarter of an hour
             t=t0+dt.timedelta(minutes=15*k)
             if t>now-dt.timedelta(minutes=4):break
             try:

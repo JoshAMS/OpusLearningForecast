@@ -29,6 +29,28 @@ def geo(b,kind): # -> hour, lat, lon, satellite, zenith angle, clear share (%), 
         if t.shape[1]<10 or c.shape[1]<10:continue
         R.append(np.column_stack([pick(v,i,range(9)),c[:,7 if c.shape[1]>=10 else -1],t[:,1],t[:,2],t[:,3],t[:,6]]))
     X=np.concatenate(R);X[X>1e29]=np.nan;X=X[np.isfinite(X[:,:9]).all(1)];return np.column_stack([when(X[:,:5]),X[:,5:]])
+G16='https://noaa-goes%d.s3.amazonaws.com/'
+def goes(t,cache,log=print): # the newest hour, which NOAA's collected file does not have yet: straight from the pictures of GOES-19 and GOES-18 (whole disk, every 10 minutes). Same rows as geo(); clear share 99: the place is even, but whether that is ground or cloud is checked against the model's ground later
+    import netCDF4,re,vapor;R=[]
+    for sat,said in((19,273.),(18,272.)):
+        f='%s/goes%d_%d.npy'%(cache,sat,t)
+        if not os.path.exists(f):
+            try:
+                T=[];d0=H0+dt.timedelta(hours=float(t))
+                for ch in(8,9,10,13):
+                    k=[]
+                    for h in(d0,d0-dt.timedelta(hours=1)):
+                        b=wn.rd(G16%sat+'?list-type=2&prefix=ABI-L2-CMIPF/%d/%03d/%02d/OR_ABI-L2-CMIPF-M6C%02d'%(h.year,h.timetuple().tm_yday,h.hour,ch),t=40).decode();k+=[(abs((dt.datetime.strptime(x,'%Y%j%H%M%S')-d0).total_seconds()),n) for n,x in re.findall(r'<Key>([^<]+_s(\d{13})\d_e[^<]+)</Key>',b)]
+                    e,n=min(k)
+                    if e>1800:raise LookupError('no picture near that hour')
+                    d=netCDF4.Dataset('goes',memory=wn.rd(G16%sat+n,t=120));v=np.ma.filled(d['CMI'][:].astype(np.float32),np.nan);m=v.shape[0]//16;v=v[:m*16,:m*16].reshape(m,16,m,16).transpose(0,2,1,3).reshape(m,m,256)
+                    if ch==8:x=np.asarray(d['x'][:m*16]).reshape(m,16).mean(1);y=np.asarray(d['y'][:m*16]).reshape(m,16).mean(1);l0=float(d['goes_imager_projection'].longitude_of_projection_origin)
+                    d.close();T.append(v.mean(2));sd=v.std(2)
+                X,Y=np.meshgrid(x,y);h_,a,b_=42164160.,6378137.,6356752.31414;A=np.sin(X)**2+np.cos(X)**2*(np.cos(Y)**2+(a/b_)**2*np.sin(Y)**2);B=-2*h_*np.cos(X)*np.cos(Y);C=h_**2-a**2;D=B*B-4*A*C;ok=D>0;r=(-B-np.sqrt(np.where(ok,D,1)))/(2*A);sx,sy,sz=r*np.cos(X)*np.cos(Y),-r*np.sin(X),r*np.cos(X)*np.sin(Y);la=np.degrees(np.arctan((a/b_)**2*sz/np.hypot(h_-sx,sy)));lo=l0-np.degrees(np.arctan2(sy,h_-sx));lo=(lo+180)%360-180
+                za=vapor.scan(la,lo,l0)[2];ok&=np.isfinite(np.stack(T)).all(0)&(sd<1.2)&(za<62);np.save(f,np.column_stack([np.full(ok.sum(),float(t)),la[ok],lo[ok],np.full(ok.sum(),said),za[ok],np.full(ok.sum(),99.)]+[z[ok] for z in T]).astype(np.float64))
+            except Exception as e:log('no picture of GOES-%d: %s'%(sat,repr(e)[:90]));continue
+        R.append(np.load(f))
+    return np.concatenate(R) if R else None
 def gps(b): # -> hour, lat, lon, height of the station, total water vapour (mm), delay by the dry and wet air (m), pressure (mb)
     S={**TM,'CLATH':5,'CLONH':6,'SELV':7,'TPWT':8,'APDS':9,'PRES':10,'TPMI':11,'ELEV':12};R=[]
     for v,i in rows(b,('NC012004',),S):
@@ -93,6 +115,12 @@ def fetch(t0,t1,cache,log=print): # everything measured between two times. Files
                         if src=='gfs':log('no %s for %s: %s'%(k,t.strftime('%d %Hz'),repr(e)[:60]))
                         continue
                 O[k].append(np.load(f));got.append(k+t.strftime('%H'));break
+    if not os.environ.get('NOGOES'):
+        T_=np.concatenate([x[:,0] for x in O['abi']]) if O['abi'] else np.zeros(0)
+        for h in range(int(np.ceil(t0/3))*3,int(t1)+1,3)[-3:]:
+            if (np.abs(T_-h)<1).sum()>500:continue
+            x=goes(h,cache,log)
+            if x is not None:O['abi'].append(x);got.append('GOES pictures of '+(H0+dt.timedelta(hours=h)).strftime('%Hz'))
     log('moisture satellites and GPS stations read:',' '.join(got));return {k:(lambda x:x[(x[:,0]>=t0)&(x[:,0]<t1)])(np.concatenate(v)) for k,v in O.items() if v}
 CL=np.array([1000,925,850,750,650,550,450,350,270,200,140.]) # levels of the moisture correction
 SG=np.array([.06,.09,.17,.27,.36,.4,.42,.42,.40,.36,.30]) # how far off ln q of the short forecast may be there
@@ -110,7 +138,7 @@ def add(st,t,D,oc,at,gridfit,share=1.): # corrects the moisture of the state st 
         for sat in(np.unique(x[:,3]) if kind!='gps' else [0]):
             y=x[x[:,3]==sat] if kind!='gps' else x
             if kind in('mhs','atms'):ch=[0,2,4] if kind=='mhs' else [0,1,2,3,4];y=y[np.isfinite(y[:,[7+c for c in ch]]).all(1)];y=y[(y[:,7]-y[:,11]<-9)&(y[:,5]<58)];b,c=boxes(y,[5]+[7+k for k in ch],140) if len(y) else (np.zeros((0,3)),0)
-            elif kind!='gps':ch=[0,1,2];y=y[np.isfinite(y[:,6:9]).all(1)&(y[:,5]>70)&(y[:,4]<62)];b,c=boxes(y,[4,6,7,8],140) if len(y) else (np.zeros((0,3)),0)
+            elif kind!='gps':ch=[0,1,2];y=y[np.isfinite(y[:,6:9]).all(1)&(y[:,5]>70)&(y[:,4]<62)];y=y[(y[:,5]!=99)|(y[:,9]>at(t2,y[:,1],y[:,2])-6)];b,c=boxes(y,[4,6,7,8],140) if len(y) else (np.zeros((0,3)),0)
             else:ch=[0];y=y[np.isfinite(y[:,5])&(y[:,5]>1.2)];b,c=y[:,[1,2,3,5]],np.ones(len(y))
             if len(b)<20:continue
             la,lo=b[:,0],b[:,1];P,T,q=col(la,lo);mid=(np.log(P[1:])+np.log(P[:-1]))/2;H=[];d=[];e=[]
