@@ -310,14 +310,21 @@ def main():
     try: # room to spare
         if not os.environ.get('NOSWAP') and 'Swap:              0' in __import__('subprocess').run(['free','-m'],capture_output=True,text=True).stdout:__import__('subprocess').run('fallocate -l 2G /swapr && chmod 600 /swapr && mkswap /swapr >/dev/null && swapon /swapr',shell=True)
     except Exception:pass
-    hn=(now-H0).total_seconds()/3600;MT={h:a for h,a in metar.fetch(int(hn)-27,int(hn-.4),CD+'/metar').items()};T=max(MT) if MT else 0
-    if not MT or T<hn-3:say('NO NEW RUN: no newer reports');return
+    hn=(now-H0).total_seconds()/3600;want=int(hn-.4) # the hour that this run is for
+    for k_ in range(4): # the reports of the hour come at about :26, those of 0 and 12 UTC not before :59 (they wait for the balloons): then the run goes ahead without them, from its own state, the reports up to the hour before and the radar
+        MT={h:a for h,a in metar.fetch(int(hn)-27,want,CD+'/metar').items()}
+        if os.environ.get('NOREP'):MT.pop(want,None)
+        if want in MT or want%12==0 or os.environ.get('NOW') or k_==3:break
+        time.sleep(60)
+    TM=max(MT) if MT else 0;T=max(want,TM)
+    if not MT or TM<hn-6:say('NO NEW RUN: no reports of the last six hours');return
+    if TM<T:say('NOTE the reports of',iso(T)[11:16],'are not out yet: goes ahead with those up to',iso(TM)[11:16],'and the radar')
     st=json.load(open(W+'rstate_%s.json'%A)) if os.path.exists(W+'rstate_%s.json'%A) else {}
     if st.get('T')==T and not os.environ.get('AGAIN'):say('NO NEW RUN: hour already done');return
     E=Edges(W+'edges.json',T);mem=Learn(json.load(open(W+'rmem_%s.json'%A)) if os.path.exists(W+'rmem_%s.json'%A) else {'since':iso(T)});say('strip',A,'start of the forecast',iso(T),'edges from',E.o['t0'],'to',max(E))
     HR=min(25,max(E),int(os.environ.get('HRS',25)));assert HR>=3 and min(E)<=0,'edges too old';pend_=list(mem.pend);say(mem.check(MT,T))
     try:
-        rv=review(pend_,MT[T],T,mem)
+        rv=review(pend_,MT[T],T,mem) if T in MT else None # without reports there is nothing to look back on
         if rv:mem.rev=(mem.rev+[rv])[-24:];say('REVIEW',json.dumps(rv))
     except Exception as e:say('NOTE no review this hour:',repr(e)[:160])
     if T%3==2 and st.get('h2')==T-2 and st['h']>T-2:st={**st,'h':st['h2'],'s':st['s2']} # the long run that follows starts two hours earlier: go that far back, so that it finds its first hour here
@@ -368,7 +375,7 @@ def main():
     # what was learned goes into the maps, the second day of the long run goes on with it (second()); the model's own numbers are kept for the next check
     from scipy.ndimage import map_coordinates
     k0=list(f['hours']).index(0);nh=len(f['hours'])-k0;ff={k:f[k][k0:] for k in('T2','RH2','U10','V10','rain','SLP','T850')};ff['rain']=ff['rain']-ff['rain'][:1];ff.update(hours=f['hours'][k0:],z=f['z'])
-    own=seam(us)>.5;m=MT[T];y,x=us.ll2ij(m[:,0],m[:,1]);k=(x>12)&(x<us.NX-13)&(y>12)&(y<us.NY-13)&np.isfinite(m[:,3])&np.isfinite(m[:,2]);k[k]&=own[np.rint(y[k]).astype(int),np.rint(x[k]).astype(int)];m,x,y=m[k],x[k],y[k]
+    own=seam(us)>.5;m=MT[TM];y,x=us.ll2ij(m[:,0],m[:,1]);k=(x>12)&(x<us.NX-13)&(y>12)&(y<us.NY-13)&np.isfinite(m[:,3])&np.isfinite(m[:,2]);k[k]&=own[np.rint(y[k]).astype(int),np.rint(x[k]).astype(int)];m,x,y=m[k],x[k],y[k]
     if len(m)>NPT:q=np.argsort((np.rint(m[:,0]*7919)+np.rint(m[:,1]*104729))%9973)[:NPT];m,x,y=m[q],x[q],y[q]
     pt=lambda a:map_coordinates(np.asarray(a,float),[y,x],order=1);dz=(pt(f['z'])-m[:,2])*.0065;F=np.full((len(LEADS),3,len(m)),np.nan);C=np.zeros_like(F)
     td=lambda t,rh:(lambda q:243.5*q/(17.67-q))(np.log(np.clip(rh,2,100)/100)+17.67*t/(t+243.5))
