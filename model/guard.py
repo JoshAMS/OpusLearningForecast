@@ -13,12 +13,13 @@ def ratio(old,new): # the checks this run has added: OLF's miss as a share of th
                 q=[add(m,v,g,l) for m in('core','gfs','euro')]
                 if all(x[0]>.5 for x in q):r.append(np.log((q[0][1]/q[0][0])/((q[1][1]/q[1][0]+q[2][1]/q[2][0])/2)))
     return (float(np.exp(np.mean(r))),len(r)) if len(r)>=4 else None
+less=lambda d:{k:v for k,v in d.items() if k!='alm'} if isinstance(d,dict) else d
 def back(s,G,why):
     for k in LEARNED:
-        if G['good'].get(k) is not None:s[k]=G['good'][k]
+        if G['good'].get(k) is not None:a=(s.get(k) or {}).get('alm');s[k]={**G['good'][k],**({'alm':a} if a else {})} # the almanac of the seasons stays
     G['undone']=(G.get('undone',[])+[{'at':s['ta'],'to':G['good']['at'],'why':why}])[-20:];G['r']=[];print('GUARD went back to the version of',G['good']['at'],':',why)
 def main(byhand=False):
-    F=W+'out/state.json';s=json.load(open(F));o=json.load(open(W+'state.json'));G=s.get('guard') or o.get('guard') or {'r':[],'good':None,'undone':[]};keep=lambda q:{'at':s['ta'],'ratio':q,**{k:s.get(k) for k in LEARNED}}
+    F=W+'out/state.json';s=json.load(open(F));o=json.load(open(W+'state.json'));G=s.get('guard') or o.get('guard') or {'r':[],'good':None,'undone':[]};keep=lambda q:{'at':s['ta'],'ratio':q,**{k:less(s.get(k)) for k in LEARNED}}
     if byhand:
         assert G.get('good'),'no good version saved yet';back(s,G,'asked for by hand')
     else:

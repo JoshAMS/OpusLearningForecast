@@ -8,10 +8,12 @@ def blocks(a,k=None): # means over 4 x 4 cells; -1 where less than 70 % is known
 z_=lambda x:np.where(x>.02,1+np.rint(np.log(np.maximum(x,.02)/.02)*30),0).clip(0,255).astype(np.uint8);x_=lambda b:np.where(b>0,.02*np.exp((b.astype(float)-1)/30),0)
 class Rain:
     def __init__(s,m=None):
-        m=m or {};s.p=m.get('p',[]);s.hm=np.array(m.get('hm',np.zeros((2,24))),float);s.ho=np.array(m.get('ho',np.zeros((2,24))),float);s.n=list(m.get('n',[0,0]));s.trust=float(m.get('trust',.6));s.e=list(m.get('e',[0,0,0]));s.done=m.get('done',{})
+        m=m or {};s.p=m.get('p',[]);s.hm=np.array(m.get('hm',np.zeros((2,24))),float);s.ho=np.array(m.get('ho',np.zeros((2,24))),float);s.n=list(m.get('n',[0,0]));s.trust=float(m.get('trust',.6));s.e=list(m.get('e',[0,0,0]));s.done=m.get('done',{});s.ly=None
     def table(s,g): # strengths ED -> factor
-        if s.n[g]<2.5 or s.hm[g][8:].sum()<60 or s.ho[g][8:].sum()<60:return None
-        c=lambda h:np.r_[np.cumsum(h[::-1])[::-1],0];a,b=c(s.hm[g]),c(s.ho[g]);f=np.ones(25)
+        if s.ly is not None and s.n[g]<30 and s.ly[0][g].sum()>60:k_=(30-s.n[g])/30;HM,HO=s.hm[g]+k_*s.ly[0][g],s.ho[g]+k_*s.ly[1][g] # the same weeks of last year, until this year has seen as much
+        else:HM,HO=s.hm[g],s.ho[g]
+        if (s.n[g]<2.5 and s.ly is None) or HM[8:].sum()<60 or HO[8:].sum()<60:return None
+        c=lambda h:np.r_[np.cumsum(h[::-1])[::-1],0];a,b=c(HM),c(HO);f=np.ones(25)
         for i,x in enumerate(ED):
             if x<.4 or a[i]<12:f[i]=np.nan;continue # too few cells this strong: as for the strength below
             y=np.interp(-a[i],-b,ED);w=a[i]/(a[i]+40);f[i]=np.clip(1+w*(y/x-1),.55,1.5)

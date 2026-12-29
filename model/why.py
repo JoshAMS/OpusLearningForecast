@@ -49,6 +49,14 @@ def past(day): # evidence of the past days, by closeness in the year
     L=lab();A=np.zeros((N,N));b=np.zeros(N);R=np.zeros((len(ICE),N));p=np.zeros(len(ICE));sw=0
     for c in L['cases']:d=abs((c['day']-day+182.6)%365.25-182.6);w=L['floor']+(1-L['floor'])*math.exp(-.5*(d/L['width'])**2);A+=w*full(c['A']);b+=w*np.array(c['b']);R+=w*np.array(c['R']);p+=w*np.array(c['r']);sw+=w
     return tuple(q*L['weight']/sw for q in(A,b,R,p))
+def almanac_(w,TH,A1,b1,R1,r1,*p): # the evidence of these weeks is kept for the same weeks of next year, where it counts half as much as fresh evidence
+    try:
+        import almanac,datetime as dt;d=dt.datetime(1970,1,1)+dt.timedelta(hours=TH);a=almanac.A(w.get('alm'));o=a.old(d);il=np.tril_indices(N);sc=lambda x:max(float(np.abs(x).max())/30000,1e-12)
+        D={'A':A1[il],'b':b1,'R':R1,'r':r1};a.put(d,D,{k:sc(v) for k,v in D.items()});w['alm']=a.dump()
+        if o and all(k in o for k in D) and o['b'].shape==b1.shape:
+            q=.5;print('ALMANAC evidence of this time of last year used');return p[0]+q*full(o['A']),p[1]+q*o['b'],p[2]+q*o['R'],p[3]+q*o['r']
+    except Exception as e:print('NOTE almanac of causes:',repr(e)[:160])
+    return p
 def dump(C,t,TH,tab,bal,rad,an,oc,eh): # everything the search needs, from step.py
     S={('s_'+k):np.asarray(C[k],np.float32) for k in('u','v','T','q','lnps','ts','t2') if k in C};O={}
     for h,q in tab.items():
@@ -116,7 +124,7 @@ def main():
         v=kind(b[0]);wt=CARE[v]/nv[v];d=Y[j]-R[0][j];med=np.median(d);ok=np.abs(d-med)<6*SC[v];y=d[ok]/SC[v];y1=(Y[j]-R[1][j])[ok]/SC[v];X=np.stack([(R[2+i][j]-R[0][j])[ok]/(todo[2+i][i]-x0[i]) for i in range(N)])/SC[v]
         A+=wt*X@X.T;bb+=wt*X@(y+x0@X);pw=polar(np.bincount(b[5],b[3][0])/b[6])[ok]*wt;RR+=(X[ICE]*pw)@X.T;rr+=(X[ICE]*pw)@(y+x0@X);c0+=wt*(y*y).sum();c1+=wt*(y1*y1).sum();q=by.setdefault(v,[0,0,0.,0.]);q[0]+=(d[ok]**2).sum();q[1]+=((Y[j]-R[1][j])[ok]**2).sum();q[2]+=ok.sum();q[3]+=d[ok].sum()
     # one case gets the weight of one past day
-    day=(dt.datetime(1970,1,1)+dt.timedelta(hours=TH)).timetuple().tm_yday;A1,b1=full(w['A'])*FADE+A,np.array(w['b'])*FADE+bb;R1,r1=np.array(w['R'])*FADE+RR,np.array(w['r'])*FADE+rr;pA,pb,pR,pr=past(day);xs=solve(pA+A1,pb+b1,pR+R1,pr+r1);x=np.array(w['x']);move=np.clip(xs-x,-STEP,STEP);x2=np.clip(x+move,LIM[:,0],LIM[:,1])
+    day=(dt.datetime(1970,1,1)+dt.timedelta(hours=TH)).timetuple().tm_yday;A1,b1=full(w['A'])*FADE+A,np.array(w['b'])*FADE+bb;R1,r1=np.array(w['R'])*FADE+RR,np.array(w['r'])*FADE+rr;pA,pb,pR,pr=past(day);pA,pb,pR,pr=almanac_(w,TH,A1,b1,R1,r1,pA,pb,pR,pr);xs=solve(pA+A1,pb+b1,pR+R1,pr+r1);x=np.array(w['x']);move=np.clip(xs-x,-STEP,STEP);x2=np.clip(x+move,LIM[:,0],LIM[:,1])
     if np.abs(x0).max()>.02:
         if c0<c1:w['won']+=1;w['trust']=round(min(1.,w['trust']*1.06),3)
         else:w['lost']+=1;w['trust']=round(max(.2,w['trust']*.9),3)

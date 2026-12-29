@@ -3,7 +3,7 @@
 2. rain: how much too wet or dry it is against US radar
 3. phys: the steady nudge that observations keep giving the model's temperatures, fed back into its physics during the forecast
 Each part is trusted little at first, more with every check, and less again if the checks show it does not help."""
-import numpy as np,base64,zlib,math
+import numpy as np,base64,zlib,math,datetime as dt
 from scipy.ndimage import map_coordinates
 import oc,da
 from oc import NLAT,NLON,L,LA,LO,CO,S,sm,half,LAT,LON,SF,gauss,GRIDS
@@ -17,28 +17,48 @@ def up(a,k): # coarse map (every k-th point of the 90-mile grid) back to the mod
 def down(F,k): # model grid -> every k-th point of the 90-mile grid
     J,I=np.meshgrid(np.interp(-LL[::k],-LAT,np.arange(NLAT)),np.arange(0,256,k)/256*NLON,indexing='ij');return map_coordinates(np.concatenate([F,F[:,:1]],1),[J,I],order=1,mode='nearest')
 def layers(X,s0,s1):i=np.clip(np.searchsorted(s0,s1),1,len(s0)-1);w=np.clip((s1-s0[i-1])/(s0[i]-s0[i-1]),0,1)[:,None,None];return X[i-1]*(1-w)+X[i]*w # from one set of layers to another
-C2=(64,128);C4=(15,32,64)
+C2=(64,128);C4=(15,32,64);down2=lambda a:a.reshape(32,2,64,2).mean((1,3))
 TR=np.where(SF<.07,10.8,np.where(SF<.2,21.7,np.where(SF<.61,79.,57.)))*TRF # days: the relaxation times in core.c
 class Memory:
     def __init__(s,d=None):
-        d=d or {};s.maps=d.get('maps',{});s.rain=d.get('rain',{'lr':0.,'n':0});s.phys=d.get('phys',{'n':0,'gain':1.,'inc':None,'won':0,'lost':0});s.days=d.get('days',{});s.runs=d.get('runs',0);s.gate=d.get('gate',{'t':1.,'p':1.,'u':1.})
+        d=d or {};s.maps=d.get('maps',{});s.rain=d.get('rain',{'lr':0.,'n':0});s.phys=d.get('phys',{'n':0,'gain':1.,'inc':None,'won':0,'lost':0});s.days=d.get('days',{});s.runs=d.get('runs',0);s.gate=d.get('gate',{'t':1.,'p':1.,'u':1.});s.last=None
+        try: # the same lessons of this time of last year
+            import almanac;s.alm=almanac.A(d.get('alm'));s.last=s.alm.old(dt.datetime.now(dt.timezone.utc))
+        except Exception as e:s.alm=None;print('NOTE almanac not read:',repr(e)[:120])
         if d and (d.get('grid') or 0)>=1170<=oc.GID: # the 45-mile and the 32-mile version share layers and physics: lessons carry over, a little less trusted
             if d['grid']!=oc.GID:
                 for m in s.maps.values():m['n']=max(1,int(m['n']*.7))
         elif d and d.get('grid')!=oc.GID: # lessons learned on another version of the model count little until this one has made its own
             for m in s.maps.values():m['n']=min(m['n'],1)
             s.phys={'n':0,'gain':1.,'inc':None,'won':0,'lost':0}
-    def dump(s):return {'grid':oc.GID,'maps':s.maps,'rain':s.rain,'phys':s.phys,'days':s.days,'runs':s.runs,'gate':s.gate}
+    def dump(s):return {'grid':oc.GID,'maps':s.maps,'rain':s.rain,'phys':s.phys,'days':s.days,'runs':s.runs,'gate':s.gate,**({'alm':s.alm.dump()} if s.alm else {})}
+    def shelf(s): # once a run: what is known now goes into the almanac
+        if not s.alm:return
+        try:s.shelf_()
+        except Exception as e:print('NOTE almanac not written:',repr(e)[:160])
+    def shelf_(s):
+        D={};st={}
+        for k,m in s.maps.items():D[k]=down2(dec(m['q'],C2,STEP[k[0]]))*m['n']/(m['n']+5.);st[k]=.1
+        D['rain']=np.array([s.rain['lr']*s.rain['n']/(s.rain['n']+5.)]);st['rain']=.002
+        if s.phys['inc']:D['phys']=dec(s.phys['inc'],C4,.05);st['phys']=.1
+        s.alm.put(dt.datetime.now(dt.timezone.utc),D,st)
+    def ly(s,k,w=None): # last year's map for this lesson, on this grid, and its share
+        if not s.last or k not in s.last or s.last[k].shape!=(32,64):return None,0.
+        return up(s.last[k],4),s.alm.w(k[0]) if w is None else w
     # ---- 1. maps of the average miss ----
     def key(s,v,lead,hh):return '%s_%d_%02d'%(v,lead,hh) if v=='t' else '%s_%d'%(v,lead)
     def note(s,v,lead,hh,la,lo,miss): # miss = measured minus raw forecast at points
         miss=np.asarray(miss,float);med=np.median(miss);ok=np.abs(miss-med)<{'t':14,'p':18,'u':14}[v];lim={'t':9,'p':12,'u':8}[v];P=np.stack([np.asarray(la)[ok],np.asarray(lo)[ok],np.ones(ok.sum())],1)
         F=np.clip(da.pointfield(P,np.clip(miss[ok],-lim,lim),((900,.8),(500,.6),(300,.6)) if v=='t' else((1100,.8),(700,.6))),-lim,lim);k=s.key(v,lead,hh);m=s.maps.get(k);n=m['n'] if m else 0;a=max(1/(n+1),.06);old=up(dec(m['q'],C2,STEP[v]),2) if m else 0.
+        if s.last and m: # which share of last year's lesson would have been best here
+            y,_=s.ly(k)
+            if y is not None:c=old*n/(n+5.);pt=lambda a:a[np.clip(np.rint(np.interp(-P[:,0],-LAT,np.arange(NLAT))).astype(int),0,NLAT-1),np.rint((P[:,1]%360)/360*NLON).astype(int)%NLON];a_,b_=pt(c),pt(y);s.alm.tell(v,[np.abs(miss[ok]-(1-q)*a_-q*b_).mean() for q in(0,.25,.5,.75,1.)])
         s.maps[k]={'n':n+1,'q':enc(down((1-a)*old+a*F,2),STEP[v])}
     def one(s,v,lead,hh):
         m=s.maps.get(s.key(v,lead,hh))
-        if not m:return None
-        return up(dec(m['q'],C2,STEP[v]),2)*m['n']/(m['n']+5.)
+        y,w=s.ly(s.key(v,lead,hh))
+        if not m:return None if y is None else y*w
+        x=up(dec(m['q'],C2,STEP[v]),2)*m['n']/(m['n']+5.);return x if y is None else (1-w)*x+w*y
     def at(s,v,lead,hh): # correction to add to a forecast this many hours ahead, valid at hour hh UTC
         def L1(l):
             if v!='t':x=s.one(v,l,0);return 0. if x is None else x

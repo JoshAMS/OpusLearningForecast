@@ -92,12 +92,29 @@ b16=lambda a:base64.b64encode(np.asarray(a).tobytes()).decode();u16=lambda s,t,s
 class Learn:
     def __init__(s,m,L=LEADS):
         s.L=L;s.les=m.get('les') or {};s.g=np.array(m.get('g',[.5]*3));s.gs=m.get('gs') or [[0,0,0]]*3;s.rev=m.get('rev') or [];n=(3,3,8)+RN;s.pend=m.get('pend',[]);s.m=u16(m['m'],np.int16,n)/500. if 'm' in m else np.zeros(n);s.n=u16(m['n'],np.uint8,n).astype(float) if 'n' in m else np.zeros(n);s.trust=np.array(m.get('trust',[.7]*3));s.score=m.get('score',{});s.since=m.get('since');s.checks=m.get('checks',0)
+        try:import almanac;s.alm=almanac.A(m.get('alm')) # the same lessons of the same time of last year
+        except Exception:s.alm=None
+        s.last=None
         try:import rainlearn;s.rain=rainlearn.Rain(m.get('rain')) # how much rain falls, against the radar
         except Exception:s.rain=None
-    def field(s,v,lead,utc,la,lo): # the correction at places: interpolated between regions, weak where little is known
-        l=np.asarray(lo,float);tod=((utc+l/15)%24)/3-.5;k0=np.floor(tod).astype(int);w=tod-k0;n,m=s.n[v],s.m[v];al=(n*m).sum((0,1))/(n.sum((0,1))+3);t_=(n*m).sum(0);nt=n.sum(0);al=(t_+4*al)/(nt+4);n,m=n[lc(lead)],m[lc(lead)];c=(n*m+(3 if v==2 else .6)*al)/(n+3);n=n+(nt>0)*.5+(s.n[v].sum((0,1))>0)*.5;from_=cv2.GaussianBlur
+    def year(s,T): # once a run: what was learned at this time of the year before; and what is known now goes into the almanac
+        if not s.alm:return ''
+        d=H0+dt.timedelta(hours=int(T));s.last=s.alm.old(d)
+        if s.last and (s.last.get('m') is None or s.last['m'].shape!=s.m.shape):s.last=None
+        if s.last and s.rain and 'rm' in s.last:s.rain.ly=(s.last['rm']**2,s.last['ro']**2)
+        return 'ALMANAC months kept: '+(' '.join(sorted(s.alm.m)) or 'none')+('; share of last year in the lessons: '+', '.join('%s %.2f'%(VAR[v],s.alm.w(VAR[v])) for v in range(3)) if s.last else '; nothing from an earlier year yet')
+    def shelf(s,T):
+        if s.alm:
+            D={'m':s.m,'n':np.minimum(s.n,30)};st={'m':.05,'n':1}
+            if s.rain:D.update(rm=np.sqrt(s.rain.hm),ro=np.sqrt(s.rain.ho));st.update(rm=.5,ro=.5)
+            s.alm.put(H0+dt.timedelta(hours=int(T)),D,st)
+    def both(s,v,w=None): # fresh and last year's lessons together
+        if not s.last:return s.n[v],s.m[v]
+        w=s.alm.w(VAR[v]) if w is None else w;a,b=s.n[v]*(1-w),s.last['n'][v]*w;n=a+b;return n,np.where(n>1e-6,(a*s.m[v]+b*s.last['m'][v])/np.maximum(n,1e-6),0)
+    def field(s,v,lead,utc,la,lo,mix=None,trust=None): # the correction at places: interpolated between regions, weak where little is known
+        l=np.asarray(lo,float);tod=((utc+l/15)%24)/3-.5;k0=np.floor(tod).astype(int);w=tod-k0;N_,M_=s.both(v,mix);n,m=N_,M_;al=(n*m).sum((0,1))/(n.sum((0,1))+3);t_=(n*m).sum(0);nt=n.sum(0);al=(t_+4*al)/(nt+4);n,m=n[lc(lead)],m[lc(lead)];c=(n*m+(3 if v==2 else .6)*al)/(n+3);n=n+(nt>0)*.5+(N_.sum((0,1))>0)*.5;from_=cv2.GaussianBlur
         g=np.stack([(lambda a,b:np.where(b>.01,a/np.maximum(b,.01),0)*np.clip(b*3,0,1))(from_((c[t]*(n[t]>0)).astype(np.float32),(0,0),.7),from_((n[t]>0).astype(np.float32),(0,0),.7)) for t in range(8)]);from scipy.ndimage import map_coordinates
-        y=np.clip((np.asarray(la,float)-R0[0])/DR[0]-.5,0,RN[0]-1);x=np.clip((l-R0[1])/DR[1]-.5,0,RN[1]-1);f=lambda k:map_coordinates(g,[k%8,y,x],order=1,mode='nearest');return np.clip((f(k0*1.)*(1-w)+f(k0+1.)*w)*s.trust[v],-CAP[v],CAP[v])
+        y=np.clip((np.asarray(la,float)-R0[0])/DR[0]-.5,0,RN[0]-1);x=np.clip((l-R0[1])/DR[1]-.5,0,RN[1]-1);f=lambda k:map_coordinates(g,[k%8,y,x],order=1,mode='nearest');return np.clip((f(k0*1.)*(1-w)+f(k0+1.)*w)*(s.trust[v] if trust is None else trust),-CAP[v],CAP[v])
     def check(s,MT,now): # MT: {hour: METAR table}
         out=[];keep=[];E={}
         for h,a in MT.items():
@@ -115,6 +132,7 @@ class Learn:
                     ok=np.isfinite(d[v])&(np.abs(d[v])<(12,14,12)[v])
                     if ok.sum()<20:continue
                     
+                    if s.last and l in(2,6,18):s.alm.tell(VAR[v],[np.abs(d[v][ok]-s.field(v,l,h%24,la[ok]/100.,lo[ok]/100.,mix=q_,trust=1.)).mean() for q_ in(0,.25,.5,.75,1.)]) # which share of last year would have been best
                     if 'arm' in p:s.les.setdefault('e',{}).setdefault('%s%d'%(VAR[v],l),{})[str(h)]=[p['arm'],round(float(np.abs(d[v][ok]).mean()),3)]
                     if Q is not None:x=d[v][ok]+p['g'][v]*Q[i,v][ok];z=s.gs[v];s.gs[v]=[round(float(q),3) for q in(.95*z[0]+np.abs(x).mean(),.95*z[1]+np.abs(x-Q[i,v][ok]).mean(),.95*z[2]+1)]
                     e0,e1=np.abs(d[v][ok]).mean(),np.abs(d[v][ok]-C[i,v][ok]).mean();k='%s%d'%(VAR[v],lc(l));z=s.score.get(k,[0,0,0]);z=[.98*z[0]+e0,.98*z[1]+e1,.98*z[2]+1];s.score[k]=[round(x,3) for x in z];y=((la[ok]/100.-R0[0])/DR[0]).astype(int).clip(0,RN[0]-1);x=((lo[ok]/100.-R0[1])/DR[1]).astype(int).clip(0,RN[1]-1);t=((((h%24)+lo[ok]/1500.)%24)/3).astype(int)%8
@@ -131,7 +149,7 @@ class Learn:
             if n>3:s.g[v]=np.clip(s.g[v]+(.1 if b<a else -.15),0,1)
         s.pend=keep;s.checks+=len(up);return 'LEARN places and hours corrected %d; typical miss without and with what was learned: %s'%(int((s.n>1).sum()),'; '.join(out) or 'not enough yet')
     def add(s,T,la,lo,F,C,**o):s.pend=[p for p in s.pend if p['t0']!=T]+[{'t0':int(T),'la':b16(np.rint(la*100).astype(np.int16)),'lo':b16(np.rint(np.clip(lo,-327,327)*100).astype(np.int16)),'f':b16(np.clip(np.rint(np.nan_to_num(F,nan=-300)*50),-32000,32000).astype(np.int16)),'c':b16(np.clip(np.rint(C*40),-127,127).astype(np.int8)),**o}]
-    def out(s):return {'pend':s.pend[-26:],'m':b16(np.clip(np.rint(s.m*500),-32000,32000).astype(np.int16)),'n':b16(np.clip(np.rint(s.n),0,255).astype(np.uint8)),'trust':[round(float(t),2) for t in s.trust],'score':s.score,'checks':s.checks,'since':s.since,'les':s.les,'g':[round(float(x),2) for x in s.g],'gs':s.gs,**({'rev':s.rev} if s.rev else {}),**({'rain':s.rain.out()} if s.rain else {})}
+    def out(s):return {'pend':s.pend[-26:],'m':b16(np.clip(np.rint(s.m*500),-32000,32000).astype(np.int16)),'n':b16(np.clip(np.rint(s.n),0,255).astype(np.uint8)),'trust':[round(float(t),2) for t in s.trust],'score':s.score,'checks':s.checks,'since':s.since,'les':s.les,'g':[round(float(x),2) for x in s.g],'gs':s.gs,**({'rev':s.rev} if s.rev else {}),**({'rain':s.rain.out()} if s.rain else {}),**({'alm':s.alm.dump()} if s.alm else {})}
     def lesson(s,T,names): # what the world run has learned about the ground, the snow and calm nights: tried in every other hour; the hours with and without it judge it against each other -> use it now?
         L=s.les;D=[]
         for k,e in L.get('e',{}).items():
@@ -337,7 +355,10 @@ def main():
     st=json.load(open(W+'rstate_%s.json'%A)) if os.path.exists(W+'rstate_%s.json'%A) else {}
     if st.get('T')==T and not os.environ.get('AGAIN'):say('NO NEW RUN: hour already done');return
     E=Edges(W+'edges.json',T);mem=Learn(json.load(open(W+'rmem_%s.json'%A)) if os.path.exists(W+'rmem_%s.json'%A) else {'since':iso(T)});say('strip',A,'start of the forecast',iso(T),'edges from',E.o['t0'],'to',max(E))
-    HR=min(25,max(E),int(os.environ.get('HRS',25)));assert HR>=3 and min(E)<=0,'edges too old';pend_=list(mem.pend);say(mem.check(MT,T))
+    HR=min(25,max(E),int(os.environ.get('HRS',25)));assert HR>=3 and min(E)<=0,'edges too old';pend_=list(mem.pend)
+    try:say(mem.year(T))
+    except Exception as e:mem.last=None;say('NOTE almanac not read:',repr(e)[:160])
+    say(mem.check(MT,T))
     if mem.rain and not os.environ.get('NORAINL'):
         try:import radar as rr;say(mem.rain.check(T,lambda h:rr.mrms(H0+dt.timedelta(hours=float(h)),(us.LA,us.LO),(us.NY,us.NX),CD+'/st4')))
         except Exception as e:say('NOTE rain amounts not compared:',repr(e)[:160])
@@ -399,6 +420,8 @@ def main():
     zz=dict(z=us.fixed()['z'],z6=z6,lev=(us.AH,us.BH_)) if z6 is not None else {}
     e64=lambda p,**k:base64.b64encode(pack(W+p,sh,us.L,**k,**zz)).decode();js=lambda o,n:json.dump(o,open(W+'out/%s_%s.json'%(n,A),'w'),separators=(',',':'))
     js({'T':T,'h':T,'made':made,'area':A,'s':e64('s0.raw'),**({'h2':T-1,'s2':e64('sm.raw')} if os.path.exists(W+'sm.raw') else {})},'rstate');js({'T':T,'made':made,'area':A,'at':at,'pic':{str(T+h):e64('f%d.raw'%h,half=True) for h in hand}},'rhand');say('own state %d KB, pictures for the long run (%s) %d KB'%(sz('rstate_%s.json'%A),' '.join(iso(T+h)[11:13]+'Z' for h in hand),sz('rhand_%s.json'%A)))
+    try:mem.shelf(T)
+    except Exception as e:say('NOTE almanac not written:',repr(e)[:160])
     # what was learned goes into the maps, the second day of the long run goes on with it (second()); the model's own numbers are kept for the next check
     from scipy.ndimage import map_coordinates
     k0=list(f['hours']).index(0);nh=len(f['hours'])-k0;ff={k:f[k][k0:] for k in('T2','RH2','U10','V10','rain','SLP','T850')};ff['rain']=ff['rain']-ff['rain'][:1];ff.update(hours=f['hours'][k0:],z=f['z'])

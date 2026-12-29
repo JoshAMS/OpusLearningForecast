@@ -56,11 +56,29 @@ def learn(most=2):
                 for v in SC:
                     e=five(E[v])-(blend({q:dec(z) for q,z in fix[v].items()},n) if v in fix else 0);b=S['bias'].setdefault(v,{}).setdefault(g,{}).setdefault(half,[0,enc(e*0),[]]);m=b[0]+1;b[1]=enc(dec(b[1])+(e-dec(b[1]))/min(m,60));b[0]=m;b[2]=(b[2]+([d] if d not in b[2] else []))[-90:]
         S['done']=(S['done']+[d])[-400:]
+    if k:season(S,T(todo[-1]))
     S['rows']=S['rows'][-6000:];C=fixes(S);print('OK archive: %d comparisons, %d days in all | corrections in use: %s'%(k,len(S['done']),', '.join('%s days %d to %d (%.2f)'%(v,*GR[int(g)],float(np.sqrt((z**2).mean()))) for v in C for g,z in C[v].items() if np.abs(z).max()>.05) or 'none yet'));return S
-def fixes(S): # what to add to a forecast, by variable and group of days
+def both(h):n=[h[x][0] for x in 'AB' if x in h];return sum(dec(h[x][1])*h[x][0] for x in 'AB' if x in h)/max(sum(n),1),sum(len(h[x][2]) for x in 'AB' if x in h)
+def season(S,t): # the almanac: what the weeks up to now showed, for the same weeks of next year
+    try:
+        import almanac;a=almanac.A(S.get('alm'));D={};st={}
+        for v,q in S['bias'].items():
+            for g,h in q.items():
+                m,n=both(h)
+                if n>=8:D[v+g]=m;st[v+g]=.05
+        if D:a.put(t,D,st);S['alm']=a.dump()
+    except Exception as e:print('NOTE almanac not written:',repr(e)[:160])
+def fixes(S,now=None): # what to add to a forecast, by variable and group of days
+    try:import almanac;L=almanac.A(S.get('alm')).old(now or dt.datetime.now(dt.timezone.utc)) or {}
+    except Exception as e:L={};print('NOTE almanac not read:',repr(e)[:160])
     O={};w=np.cos(np.radians(87.5-5*np.arange(36)))[:,None]*np.ones(72)
     for v,q in S['bias'].items():
         for g,h in q.items():
+            if v+g in L: # the same weeks of last year are another year's weather: a habit that shows in both is real
+                m,n=both(h)
+                if n>=3:
+                    a,b=(gaussian_filter(x,1,mode=('nearest','wrap')) for x in(m,L[v+g]));c=(a*b*w).sum()/max(np.sqrt((a*a*w).sum()*(b*b*w).sum()),1e-9)
+                    if c>.2:O.setdefault(v,{})[g]=np.clip(-(a+b)/2*(2*c/(1+c)),-CAP[v],CAP[v]);continue
             if 'A' not in h or 'B' not in h or min(len(h['A'][2]),len(h['B'][2]))<MIN:continue
             a,b=(gaussian_filter(dec(h[x][1]),1,mode=('nearest','wrap')) for x in 'AB');c=(a*b*w).sum()/max(np.sqrt((a*a*w).sum()*(b*b*w).sum()),1e-9)
             if c>.2:O.setdefault(v,{})[g]=np.clip(-(a+b)/2*(2*c/(1+c)),-CAP[v],CAP[v])
