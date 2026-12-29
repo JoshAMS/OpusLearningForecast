@@ -39,8 +39,8 @@ def onto(v,grid,shape): # means over the cells of the model
     from scipy.ndimage import map_coordinates
     g_=abs(float(grid[0][1,0]-grid[0][0,0]));s=4 if shape[1]==640 and g_>.06 else 3 if g_>.033 else 2;a=v[:3500//s*s,:7000//s*s].reshape(3500//s,s,7000//s,s);k=a>=0;n=k.sum((1,3));m=np.where(k,a,0).sum((1,3))/np.maximum(n,1);k=n>s*s/2
     q=[(55-grid[0])*100/s-.5,(grid[1]+130)*100/s-.5];w=map_coordinates(k*1.,q,order=1,cval=0);return np.where(w>.6,map_coordinates(np.where(k,m,0.),q,order=1,cval=0)/np.maximum(w,.1),-1).astype(np.float32)
-def mrms(t,grid,shape,cache): # the hour up to t: radar and gauges. Where radars see badly the map leans on other weather models, so it is left out there
-    r=onto(mfile('MultiSensor_QPE_01H_Pass1',t,cache),grid,shape);q=onto(mfile('RadarAccumulationQualityIndex_01H',t,cache),grid,shape);return np.where((r>=0)&(q>=.25),r,-1)
+def mrms(t,grid,shape,cache,good=.25): # good: how well radars must see. Below .5 or so the map often shows nothing where gauges have rain. # the hour up to t: radar and gauges. Where radars see badly the map leans on other weather models, so it is left out there
+    r=onto(mfile('MultiSensor_QPE_01H_Pass1',t,cache),grid,shape);q=onto(mfile('RadarAccumulationQualityIndex_01H',t,cache),grid,shape);return np.where((r>=0)&(q>=good),r,-1)
 def after(t0,now,grid,shape,cache,log=print): # rain that fell between the start hour and now -> (hours, mm an hour) or None
     try:
         t=H0+dt.timedelta(hours=float(t0));L=[]

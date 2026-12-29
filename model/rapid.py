@@ -102,11 +102,13 @@ class Learn:
         d=H0+dt.timedelta(hours=int(T));s.last=s.alm.old(d)
         if s.last and (s.last.get('m') is None or s.last['m'].shape!=s.m.shape):s.last=None
         if s.last and s.rain and 'rm' in s.last:s.rain.ly=(s.last['rm']**2,s.last['ro']**2)
+        if s.last and s.rain and 'pm' in s.last:s.rain.lym=(s.last['pm']**2,s.last['po']**2)
         return 'ALMANAC months kept: '+(' '.join(sorted(s.alm.m)) or 'none')+('; share of last year in the lessons: '+', '.join('%s %.2f'%(VAR[v],s.alm.w(VAR[v])) for v in range(3)) if s.last else '; nothing from an earlier year yet')
     def shelf(s,T):
         if s.alm:
             D={'m':s.m,'n':np.minimum(s.n,30)};st={'m':.05,'n':1}
             if s.rain:D.update(rm=np.sqrt(s.rain.hm),ro=np.sqrt(s.rain.ho));st.update(rm=.5,ro=.5)
+            if s.rain and s.rain.mm is not None:import rainlearn as rl;D.update(pm=np.sqrt(rl.four(s.rain.mm)),po=np.sqrt(rl.four(s.rain.mo)));st.update(pm=.1,po=.1)
             s.alm.put(H0+dt.timedelta(hours=int(T)),D,st)
     def both(s,v,w=None): # fresh and last year's lessons together
         if not s.last:return s.n[v],s.m[v]
@@ -335,6 +337,16 @@ def second(f,us,TH,MT,old,D=None,log=print): # what Rapid has learned goes on in
     for h in range(E+1,n+1):
         a=min((h-E)/6,1);c=[up(R(v,h)*(1-a+a*L.g[v])+a*L.field(v,max(h,25),(TH+h)%24,la,lo)*lim) for v in range(3)];t=f['T2'][h];d=td(t,f['RH2'][h])+c[1];t=t+c[0];d=np.minimum(d,t);w=np.hypot(f['U10'][h],f['V10'][h]);g=np.clip((w+c[2])/np.maximum(w,.5),.6,1.6);big=max(big,float(np.abs(c[0]).max()))
         f['T2'][h]=t;f['RH2'][h]=np.clip(100*np.exp(17.67*d/(d+243.5)-17.67*t/(t+243.5)),2,100);f['U10'][h]*=g;f['V10'][h]*=g
+    try: # rain in the mountains
+        S_=W_=0
+        for g in G:
+            if g.get('rp'):b,h_,w_=g['rp'];q=np.frombuffer(b64d(b),np.uint8).reshape(h_,w_)/250.;c,q0,sh=place(g['at'],h_*2,w_*2);x=np.zeros(sh,np.float32);y=x.copy();x[c[1:]]=q0*cv2.resize(q.astype(np.float32),(w_*2,h_*2),interpolation=cv2.INTER_LINEAR);y[c[1:]]=q0;S_=S_+x;W_=W_+y
+        if not np.isscalar(W_):
+            P_=np.where(W_>1e-3,S_/np.maximum(W_,1e-3),1)*np.minimum(W_,1)+1-np.minimum(W_,1);a=f['rain'][n]-f['rain'][E]
+            for v in('rain','snow'):
+                if v in f:d_=np.maximum(np.diff(f[v][E:],axis=0),0)*P_;f[v][E+1:]=f[v][E]+np.cumsum(d_,0)
+            log('rain of the mountains on the second day: %.0f%% left where it is cut most, all rain %.2f to %.2f mm'%(100*P_.min(),a.mean(),(f['rain'][n]-f['rain'][E]).mean()))
+    except Exception as e:log('NOTE rain of the mountains not used on the second day:',repr(e)[:160])
     log('SECOND DAY share of what Rapid learned (temperature, dew point, wind) %s, from %.0f checks; largest change %.1f C; own: %s'%(' '.join('%.2f'%x for x in L.g),L.gs[0][2],big,say_));return L.out()
 # ---- one run ----
 USV=dict(SKIN=12.,CZIL=.1,TAIL=8.,AUT=1.,RS=1.) # the usual values in us.c
@@ -360,7 +372,7 @@ def main():
     except Exception as e:mem.last=None;say('NOTE almanac not read:',repr(e)[:160])
     say(mem.check(MT,T))
     if mem.rain and not os.environ.get('NORAINL'):
-        try:import radar as rr;say(mem.rain.check(T,lambda h:rr.mrms(H0+dt.timedelta(hours=float(h)),(us.LA,us.LO),(us.NY,us.NX),CD+'/st4')))
+        try:import radar as rr;mem.rain.ground(us.fixed()['z']);say(mem.rain.check(T,lambda h:rr.mrms(H0+dt.timedelta(hours=float(h)),(us.LA,us.LO),(us.NY,us.NX),CD+'/st4',.5)))
         except Exception as e:say('NOTE rain amounts not compared:',repr(e)[:160])
     try:
         rv=review(pend_,MT[T],T,mem) if T in MT else None # without reports there is nothing to look back on
@@ -426,7 +438,7 @@ def main():
     from scipy.ndimage import map_coordinates
     k0=list(f['hours']).index(0);nh=len(f['hours'])-k0;ff={k:f[k][k0:] for k in('T2','RH2','U10','V10','rain','SLP','T850')};ff['rain']=ff['rain']-ff['rain'][:1];ff.update(hours=f['hours'][k0:],z=f['z'])
     if mem.rain and not os.environ.get('NORAINL'):
-        try:mem.rain.add(T,ff['rain']);q=mem.rain.apply(ff['rain']);say('rain of the first 12 hours %.2f mm, with learned amounts %.2f'%(ff['rain'][min(12,nh-1)].mean(),q[min(12,nh-1)].mean()));ff['rain']=q;f['rain'][k0:]=f['rain'][k0]+q
+        try:mem.rain.add(T,ff['rain']);q=mem.rain.apply(ff['rain']);say('rain of the first 12 hours %.2f mm, with learned amounts %.2f'%(ff['rain'][min(12,nh-1)].mean(),q[min(12,nh-1)].mean()));d0_=np.diff(ff['rain'],axis=0);x_=np.where(d0_>.02,np.clip(np.diff(q,axis=0)/np.maximum(d0_,.02),.3,1.6),1);f['snow'][k0+1:]=f['snow'][k0]+np.cumsum(np.maximum(np.diff(f['snow'][k0:],axis=0),0)*x_,0) if 'snow' in f else 0;ff['rain']=q;f['rain'][k0:]=f['rain'][k0]+q
         except Exception as e:say('NOTE learned rain amounts not used:',repr(e)[:160])
     own=seam(us)>.5;m=MT[TM];y,x=us.ll2ij(m[:,0],m[:,1]);k=(x>12)&(x<us.NX-13)&(y>12)&(y<us.NY-13)&np.isfinite(m[:,3])&np.isfinite(m[:,2]);k[k]&=own[np.rint(y[k]).astype(int),np.rint(x[k]).astype(int)];m,x,y=m[k],x[k],y[k]
     if len(m)>NPT:q=np.argsort((np.rint(m[:,0]*7919)+np.rint(m[:,1]*104729))%9973)[:NPT];m,x,y=m[q],x[q],y[q]
@@ -441,7 +453,12 @@ def main():
     for l in range(nh):
         c=[s4(mem.field(v,max(l,1),(T+l)%24,la,lo))*min(l/2,1) for v in range(3)];t=ff['T2'][l];d=td(t,ff['RH2'][l])+c[1];t=t+c[0];d=np.minimum(d,t);ff['T2'][l]=t;ff['RH2'][l]=np.clip(100*np.exp(17.67*d/(d+243.5)-17.67*t/(t+243.5)),2,100);w=np.hypot(ff['U10'][l],ff['V10'][l]);g=np.clip((w+c[2])/np.maximum(w,.5),.6,1.6);ff['U10'][l]*=g;ff['V10'][l]*=g
     js(mem.out(),'rmem');js({'area':A,'at':iso(T),'made':made,'rev':mem.rev,'trust':[round(float(x),2) for x in mem.trust],'score':mem.score,'places':int((mem.n>1).sum()),'les':{**{k:x for k,x in mem.les.items() if k!='e'},'set':LS},**({'rain':{'trust':mem.rain.trust,'e':mem.rain.e,'f':(lambda t:None if t is None else [round(float(v),2) for v in t[::4]])(mem.rain.factor(6))}} if mem.rain else {})},'rlearn')
-    if nh>=19 and not f['stopped']:js({'T':T,'h':T+HR,'made':made,'area':A,'at':at,'s':e64('s1.raw',half=True),**({'h2':T+HR-1,'s2':e64('s2.raw',half=True)} if os.path.exists(W+'s2.raw') else {}),'mem':{k:x for k,x in mem.out().items() if k in('m','n','trust')},'les':{k:x for k,x in mem.les.items() if k!='e'}},'rend');say('end state %d KB, first day for the long run %d KB'%(sz('rend_%s.json'%A),dayfile(f,us,T,W+'out/rday_%s.json'%A)//1024)) # f holds the corrected hours too: ff are views of it
+    rp_={}
+    try: # how much of the rain in the mountains should be left on the second day
+        P_=mem.rain.places() if mem.rain else None
+        if P_ is not None and not os.environ.get('NORAINL'):rp_={'rp':[base64.b64encode(np.rint(P_[2]*250).astype(np.uint8).tobytes()).decode(),*P_[2].shape]}
+    except Exception as e:say('NOTE rain of the mountains not handed on:',repr(e)[:120])
+    if nh>=19 and not f['stopped']:js({'T':T,'h':T+HR,'made':made,'area':A,'at':at,'s':e64('s1.raw',half=True),**({'h2':T+HR-1,'s2':e64('s2.raw',half=True)} if os.path.exists(W+'s2.raw') else {}),'mem':{k:x for k,x in mem.out().items() if k in('m','n','trust')},'les':{k:x for k,x in mem.les.items() if k!='e'},**rp_},'rend');say('end state %d KB, first day for the long run %d KB'%(sz('rend_%s.json'%A),dayfile(f,us,T,W+'out/rday_%s.json'%A)//1024)) # f holds the corrected hours too: ff are views of it
     if os.path.exists(W+'smc.raw'):js(keepsmoke(W+'smc.raw',us,T,[h for h in f['hours'] if (h+T)%3==0]),'rsmoke');os.remove(W+'smc.raw');say('smoke near the ground: highest now %.0f, at the end %.0f'%(f['smoke'][k0].max(),f['smoke'][-1].max()))
     n=export(ff,us,us.L,T,made,W+'out/rapid_%s.json'%A);say('maps %d KB, memory %d KB'%(n//1024,sz('rmem_%s.json'%A)))
     import glob;[os.remove(p) for p in glob.glob(W+'*.raw')];say('READY TO SAVE %.0f s'%(time.time()-t0),iso(T),'to +%d h'%(nh-1))
