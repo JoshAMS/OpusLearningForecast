@@ -17,7 +17,7 @@ def pic(prod,t,cache,tol=4): # the picture nearest to t, not later than a minute
     if not os.path.exists(f):b=urllib.request.urlopen(U%prod+n,timeout=60).read();gzip.decompress(b);open(f,'wb').write(b)
     h=E.codes_new_from_message(gzip.decompress(open(f,'rb').read()));v=E.codes_get_array(h,'values').astype(np.float32);E.codes_release(h);return v.reshape(3500,7000)
 def cells(v,grid,shape,known): # means over the model's cells; v already without missing values. known: share that must be seen
-    s=3 if KM<7 else 7;c=lambda a:a[:3500//s*s,:7000//s*s].reshape(3500//s,s,7000//s,s).mean((1,3));q=[(55-grid[0])*100/s-.5,(grid[1]+130)*100/s-.5];return map_coordinates(c(v),q,order=1,cval=0).astype(np.float32),map_coordinates(c(known.astype(np.float32)),q,order=1,cval=0)>.6
+    s=2 if KM<3.6 else 3 if KM<7 else 7;c=lambda a:a[:3500//s*s,:7000//s*s].reshape(3500//s,s,7000//s,s).mean((1,3));q=[(55-grid[0])*100/s-.5,(grid[1]+130)*100/s-.5];return map_coordinates(c(v),q,order=1,cval=0).astype(np.float32),map_coordinates(c(known.astype(np.float32)),q,order=1,cval=0)>.6
 def look(t,grid,shape,cache,rate=True): # one moment: rain rate, echo strength (dBZ), top (km), seen
     Z=pic('MergedReflectivityQCComposite',t,cache);Q=pic('RadarQualityIndex',t,cache,8);T=pic('EchoTop_18',t,cache);kn=(Z>-900)&(Q>=.3)
     z,ok=cells(np.where(Z>-30,10**(Z/10),0),grid,shape,kn);has=T>0;top,_=cells(np.where(has,T,0),grid,shape,kn);sh,_=cells(has*1.,grid,shape,kn);r=None

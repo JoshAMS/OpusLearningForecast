@@ -7,6 +7,8 @@ W=os.path.dirname(os.path.abspath(__file__))+'/';USR=os.environ.get('USRES','6')
 BOXC=os.environ.get('BOXC') # 'lat,lon': the same model in a box around a storm anywhere in the world
 BOXF=os.environ.get('BOXF') # a file with the ground of the box, if it has one of its own
 if BOXC:LAT0,LON0=[float(v) for v in BOXC.split(',')];NX,NY=[int(v) for v in (os.environ.get('BOXN','216')+'x'+os.environ.get('BOXN','216')).split('x')[:2]];_c=max(abs(LAT0),14.)*(1 if LAT0>=0 else -1);P1,P2=np.radians(_c-8),np.radians(_c+8);USR='6'
+BOXDX=float(os.environ.get('BOXDX',0)) # the storm box over the lower 48: its own size of cells, in metres; the ground comes from the 3-mile map
+if BOXC and BOXDX:DX=BOXDX;P1,P2=np.radians(LAT0-6),np.radians(LAT0+6)
 BOX=[-128,22,-64,52];BW,BH=320,180 # the page's map: 0.2 by 0.167 degree
 N3=(1008,640);AREAS={'all':(0,0,1008,640),'w':(0,0,376,640),'m':(296,0,416,640),'e':(632,0,376,640),'test':(700,220,192,160)} # OLF-Rapid: the lower 48 at 3 miles, in three strips that overlap by 80 cells, one machine each. x0, y0, width, height on the common 3-mile grid
 AREA=os.environ.get('AREA','all');AREAS.update(json.loads(os.environ.get('AREAS3','{}'))) # AREAS3: other strips, for trials
@@ -39,7 +41,12 @@ def binary():
         return fn
     if not os.path.exists(W+'us'+USR+('b%dx%d'%(NX,NY) if BOXC else '')) or os.path.getmtime(W+'us'+USR+('b%dx%d'%(NX,NY) if BOXC else ''))<os.path.getmtime(W+'us.c'):subprocess.run(['gcc','-w','-O3','-march=native','-mprefer-vector-width=512','-ffast-math','-fno-strict-aliasing','-fopenmp','-DNX=%d'%NX,'-DNY=%d'%NY,'-DL=%d'%L,W+'us.c','-o',W+'us'+USR+('b%dx%d'%(NX,NY) if BOXC else ''),'-lm'],check=True)
     return W+'us'+USR+('b%dx%d'%(NX,NY) if BOXC else '')
+def ij3(la,lo): # degrees -> row, column on the 3-mile grid of the whole country
+    p1,p2=np.radians(30.),np.radians(50.);n=np.log(np.cos(p1)/np.cos(p2))/np.log(np.tan(np.pi/4+p2/2)/np.tan(np.pi/4+p1/2));F=np.cos(p1)*np.tan(np.pi/4+p1/2)**n/n;rho=lambda a:RE*F/np.tan(np.pi/4+np.radians(a)/2)**n;r=rho(np.asarray(la,float));t=n*np.radians((np.asarray(lo,float)+97+180)%360-180);return (rho(38.2)-r*np.cos(t))/4828.+(N3[1]-1)/2,r*np.sin(t)/4828.+(N3[0]-1)/2
+def fixed3(): # ground, roughness and plants of the storm box
+    z=np.load(io.BytesIO(base64.b64decode(open(W+'us3_fixed.b64').read())));y,x=ij3(LA,LO);g=lambda a:map_coordinates(a.astype(float),[y,x],order=1,mode='nearest');f=lambda k,a,b:g(z[k])/255*(b-a)+a;return {'z':g(z['z']),'land':(f('land',0,1)>.5)*1.,'z0':np.exp(f('lz0',-10,2)),'veg':f('veg',0,100),'sd':g(z['sd'])}
 def fixed():
+    if BOXC and BOXDX:return fixed3()
     if BOXC and not BOXF:return boxfixed()
     z=np.load(io.BytesIO(base64.b64decode(open(W+BOXF if BOXC else W+{'6':'us6_fixed.b64','3':'us3_fixed.b64'}.get(USR,'us_fixed.b64')).read())));z={k:z[k] for k in z}
     if USR=='3':z={k:v[OJ:OJ+NY,OI:OI+NX] for k,v in z.items()}
@@ -113,7 +120,7 @@ def run(states,t0,surface_reports,hours=48,balloons=None,warm=6,sfc=None,cache=N
         try:
             import ocean;ce,cn=ocean.onto(LA,LO,os.environ['CURD']);cc,cs=np.cos(ROT),np.sin(ROT);sea_=F['land']<=.5;np.stack([(ce*cc-cn*cs)*sea_,(ce*cs+cn*cc)*sea_]).astype('<f4').tofile(tag+'.cur');env['CURU']=tag+'.cur'
         except Exception as e:log('NOTE currents not used: '+repr(e)[:160])
-    if radar and hs<0 and not BOXC and not os.environ.get('NORADAR'):
+    if radar and hs<0 and (BOXDX or not BOXC) and not os.environ.get('NORADAR'):
         try:
             import radar as rr;q=rr.fetch(t0,(NY,NX),ll2ij,(cache or '/tmp')+'/st4',log,grid=(LA,LO),pics=rr.pictures([W+'in/obs*',W+'obs_now*']))
             done=False

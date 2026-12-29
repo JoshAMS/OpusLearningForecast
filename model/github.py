@@ -117,7 +117,7 @@ def main():
     P=sys.argv[1];x=json.load(open(NOTE_));S={n:f for n,f in x['set'].items() if os.path.exists(f)}
     for n in {'us':['us_mem.json'],'alaska':['ak_hand.json','ak_twin.json'],'long':['long_mem.json'],'w':['rmem_w.json'],'m':['rmem_m.json'],'e':['rmem_e.json']}.get(P,[]):
         if os.path.exists(W+'out/'+n):S['learned/'+n]=W+'out/'+n
-    try:send(S,x['rm'],{'world':'world run','us':'US run','long':'two-week run','alaska':'Alaska run'}.get(P,'Rapid '+P),models={n:W+'pages/'+n for n in('gfs.js','euro.js','icon.js')} if P=='world' else None,daily={'learned/state.json':W+'out/state.json'} if P=='world' else None)
+    try:send(S,x['rm'],{'world':'world run','us':'US run','long':'two-week run','alaska':'Alaska run','box':'storm box'}.get(P,'Rapid '+P),models={n:W+'pages/'+n for n in('gfs.js','euro.js','icon.js')} if P=='world' else None,daily={'learned/state.json':W+'out/state.json'} if P=='world' else None)
     except Exception as e:print('NOTE GitHub did not take the run:',repr(e)[:400])
 if __name__=='__main__':
     main()

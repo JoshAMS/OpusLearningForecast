@@ -26,7 +26,7 @@
 #define HAS(x) ((x)>-9000) /* missing values are -9999 */
 typedef float A3[NY][L][NX];typedef float A2[NY][NX];typedef float R3[L][NX];typedef float R1[NX];
 static const float R=287.04f,CP=1004.6f,GR=9.80665f,LV=2.5e6f,LF=3.34e5f,RV=461.5f,KAP=287.04f/1004.6f,SIG=5.67e-8f;
-static float (*u)[L][NX],(*v)[L][NX],(*th)[L][NX],(*Q[5])[L][NX],(*u0)[L][NX],(*v0)[L][NX],(*t0)[L][NX],(*su)[L][NX],(*sv)[L][NX],(*st)[L][NX],(*M)[L][NX],(*Dv)[L][NX],
+static float (*mc_)[L][NX];static float (*u)[L][NX],(*v)[L][NX],(*th)[L][NX],(*Q[6])[L][NX],(*u0)[L][NX],(*v0)[L][NX],(*t0)[L][NX],(*su)[L][NX],(*sv)[L][NX],(*st)[L][NX],(*M)[L][NX],(*Dv)[L][NX],
  (*Ph)[L][NX],(*mf)[L][NX],(*Fx)[L][NX],(*Fy)[L][NX],(*Fz)[L][NX],(*tu)[L][NX],(*tv)[L][NX],(*hr)[L][NX],(*W1)[L][NX],(*W2)[L][NX],(*d1)[L][NX],(*d2)[L][NX],
  (*Bu[2])[L][NX],(*Bv[2])[L][NX],(*Bt[2])[L][NX],(*Bq[2])[L][NX],(*Iu)[L][NX],(*Iv)[L][NX],(*It)[L][NX],(*Iq)[L][NX];
 #define qv Q[0]
@@ -34,7 +34,8 @@ static float (*u)[L][NX],(*v)[L][NX],(*th)[L][NX],(*Q[5])[L][NX],(*u0)[L][NX],(*
 #define qr Q[2]
 #define qs Q[3]
 #define sk Q[4] /* smoke, millionths of a gram per kg of air */
-static int smo=0,cur=0;static float (*cx)[NX],(*cy)[NX],(*src_)[NX],(*frp)[NX],(*smi)[L][NX],*smcol;
+#define qg Q[5] /* graupel and hail, only in the storm box */
+static int gra=0;static float (*hail)[NX];static int smo=0,cur=0;static float (*cx)[NX],(*cy)[NX],(*src_)[NX],(*frp)[NX],(*smi)[L][NX],*smcol;
 static A2 ps,ps0,psp,Bp[2],Ip,mm,mu_,mv_,fc,mx_,my_,zs,land,z0m,veg,sd,ca,sa,lat,lon,sst,ice,swe,tdeep,sd1,Ts,Tg1,Tg2,Tg3,glw,gsw,rain,snow,T2,Q2,U10,V10,pblh,W,gj,gi,cldc,wet;
 static float A[L+1],B[L+1],DX,C0,C1,C2,C3;static double tnow,dt;static float hourUTC,doy;
 static inline float phr(float x){return -CP*x*(C0+x*(C1/2+x*(C2/3+x*C3/4)));} /* geopotential of the reference air, for height differences against it */
@@ -52,6 +53,29 @@ static void*al(size_t n){void*p=aligned_alloc(64,(n+127)/64*64);if(!p){fprintf(s
 static void exner(void){ /* pressure function at the layer edges; within a step it follows the ground pressure in a straight line */
 PAR for(int j=2;j<NY-2;j++)FK S_ FI Ph[j][k][i]=expf(KAP*logf((A[k+1]+B[k+1]*ps[j][i])*1e-5f));}
 static float PTOP;
+/* ---- vertical acceleration (only with NH=1, for cells of about a mile). The model's mass coordinate and its short steps stay; two more fields are carried, after Janjic et al. 2001 and Laprise 1992:
+   w: how fast the air rises at the top of each layer; qn: pressure in each layer beyond the weight of the air above it.
+   Without qn the air would rise exactly as fast (wh) as the layers swell and are carried up. Dw/Dt = g dqn/dp, Dqn/Dt = -1.4 p d(w-wh)/dz, solved together for each column, so that sound going up and down needs no short steps ---- */
+static int nh=0;static float (*w)[L][NX],(*w0)[L][NX],(*sw)[L][NX],(*qn)[L][NX],(*qn0)[L][NX],(*zo)[L][NX],(*zb)[L][NX],(*wsf)[NX],nhcap=4.2e-3f;
+/* heights of the layer tops of row j for ground pressure p; within a step as in press() */
+static void tops(int j,const float*pn,const float (*T)[NX],float (*o)[NX]){R1 h,po;S_ FI{float q=pn[i]-ps0[j][i];po[i]=Ph[j][L-1][i]*(1+KAP*q/ps0[j][i]);h[i]=zs[j][i];}
+  for(int k=L-1;k>=0;k--){const float*t=T[k],*m=mf[j][k],*H=Ph[j][MAX(k-1,0)];float a=A[k],b=B[k];S_ FI{float p=ps0[j][i],xt=k?H[i]*(1+KAP*b*(pn[i]-p)/(a+b*p)):PTOP;h[i]+=CP/GR*t[i]*m[i]*(po[i]-xt);po[i]=xt;o[k][i]=h[i];}}}
+/* what the extra pressure adds to the push between cells: for each layer its height field (F), the pressure itself (qn), volume (V), acceleration/g (E) and the full height field (Z) */
+static void extra(int j,float (*f)[NX],float (*P)[NX],float (*F)[NX],float (*V)[NX],float (*E)[NX],float (*Z)[NX]){R1 s;memset(s,0,sizeof s);
+  for(int k=L-1;k>=0;k--){const float*q=qn[j][k],*qu=qn[j][MAX(k-1,0)],*qd=qn[j][MIN(k+1,L-1)],*T=th[j][k],*m=mf[j][k];float a=.5f*(A[k]+A[k+1]),b=.5f*(B[k]+B[k+1]),da=A[k+1]-A[k],db=B[k+1]-B[k];int u_=MAX(k-1,0),d_=MIN(k+1,L-1);float a2=.5f*(A[d_]+A[d_+1]-A[u_]-A[u_+1]),b2=.5f*(B[d_]+B[d_+1]-B[u_]-B[u_+1]),a0=k?0:.5f*(A[1]-A[0]),b0_=k?0:.5f*(B[1]-B[0]);
+    S_ FI{float p=a+b*psp[j][i],al_=R*T[i]*m[i]*P[k][i]/p,x=al_*(da+db*psp[j][i])*q[i]/(1.4f*p);F[k][i]=-s[i]-.5f*x;s[i]+=x;V[k][i]=al_;E[k][i]=(qd[i]-(k?qu[i]:0))/(a2+a0+(b2+b0_)*psp[j][i]);Z[k][i]=f[k][i]+phr(P[k][i]);}}}
+static void nhrow(int j,float ds,int last){static _Thread_local R3 zn,wh;static _Thread_local float e[L][NX],x[L][NX];const float*pn=W2[j][0];tops(j,pn,(const float(*)[NX])th[j],zn);float rd=1/DX;R1 ws;
+  for(int k=0;k<=L;k++){int ku=MAX(k-1,0),kd=MIN(k,L-1);const float*U=u[j][ku],*Y=u[j][kd],*V=v[j][ku],*G=v[j][kd],*V1=v[j+1][ku],*G1=v[j+1][kd],*z=k<L?zb[j][k]:zs[j],*zl=k<L?zb[j-1][k]:zs[j-1],*zu=k<L?zb[j+1][k]:zs[j+1];float*o=k<L?wh[k]:ws;
+    S_ for(int i=3;i<NX-3;i++)o[i]=.25f*rd*mm[j][i]*((U[i]+Y[i])*(z[i]-z[i-1])+(U[i+1]+Y[i+1])*(z[i+1]-z[i])+(V[i]+G[i])*(z[i]-zl[i])+(V1[i]+G1[i])*(zu[i]-z[i]));}
+  S_ for(int i=3;i<NX-3;i++)wsf[j][i]=ws[i];
+  FK{const float*m=mc_[j][k],*zu=zn[MAX(k-1,0)],*zd=k<L-1?zn[k+1]:zs[j];float a=A[k+1]-A[MAX(k-1,0)],b=B[k+1]-B[MAX(k-1,0)];S_ for(int i=3;i<NX-3;i++)wh[k][i]+=(zn[k][i]-zo[j][k][i])/ds-(k?m[i]*(zu[i]-zd[i])/(a+b*pn[i]):0);}
+  /* one solve for each column, from the top down, for qn */
+  FK{const float*zd=k<L-1?zn[k+1]:zs[j],*wk=w[j][k],*sk_=sw[j][k];float a=A[k+1]-A[k],b=B[k+1]-B[k],pa=.5f*(A[k]+A[k+1]),pb=.5f*(B[k]+B[k+1]),ua=k?.5f*(A[k+1]-A[k-1]):.5f*a,ub=k?.5f*(B[k+1]-B[k-1]):.5f*b,la=k<L-1?.5f*(A[k+2]-A[k]):1,lb=k<L-1?.5f*(B[k+2]-B[k]):0,lo=k<L-1;
+    const float*wd=w[j][MIN(k+1,L-1)],*sd_=sw[j][MIN(k+1,L-1)],*hd=wh[MIN(k+1,L-1)];(void)a;
+    S_ for(int i=3;i<NX-3;i++){float p=pa+pb*pn[i],ek=ds*1.4f*p/MAX(zn[k][i]-zd[i],5.f),cu=ds*GR/(ua+ub*pn[i]),cd=lo*ds*GR/(la+lb*pn[i]),y=qn[j][k][i]-ek*((wk[i]+ds*sk_[i]-wh[k][i])-lo*(wd[i]+ds*sd_[i]-hd[i])),am=k?-ek*cu:0,bm=1+ek*(cu+cd),dn=1/(bm-am*(k?e[k-1][i]:0));e[k][i]=-ek*cd*dn;x[k][i]=(y-am*(k?x[k-1][i]:0))*dn;}}
+  for(int k=L-2;k>=0;k--)S_ for(int i=3;i<NX-3;i++)x[k][i]-=e[k][i]*x[k+1][i];
+  FK{float ua=k?.5f*(A[k+1]-A[k-1]):.5f*(A[1]-A[0]),ub=k?.5f*(B[k+1]-B[k-1]):.5f*(B[1]-B[0]),sp=k<6?1/(1+ds*.15f*(6-k)*(6-k)/36):1;const float*W_=W[j];S_ for(int i=3;i<NX-3;i++){float r=W_[i]>0?1-MIN(3*W_[i],1.f)*.3f:1,a=(w[j][k][i]+ds*(sw[j][k][i]+GR*(x[k][i]-(k?x[k-1][i]:0))/(ua+ub*pn[i])));w[j][k][i]=wh[k][i]+(a-wh[k][i])*sp*r;qn[j][k][i]=x[k][i]*r;}}
+  memcpy(zo[j],zn,sizeof zn);(void)last;}
 /* height (f), pressure function (P) and warmth (t), both against the reference air, of row j */
 static void press(int j,float g,float (*f_)[NX],float (*P)[NX],float (*t)[NX]){R1 dq,po,f;S_ FI{float p=ps[j][i]+g*(ps[j][i]-psp[j][i])-ps0[j][i];dq[i]=p;float x=Ph[j][L-1][i]*(1+KAP*p/ps0[j][i]);po[i]=x;f[i]=GR*zs[j][i]-phr(x);}
   for(int k=L-1;k>=0;k--){const float*T=th[j][k],*m=mf[j][k],*h=Ph[j][MAX(k-1,0)];float a=A[k],b=B[k],a1=A[k]+A[k+1],b1=B[k]+B[k+1],a2=A[k+1]-A[k],b2=B[k+1]-B[k],c=KAP*(1-KAP)/3;
@@ -64,18 +88,20 @@ static void mass(int j,float ds,int keep,int last){float rd=1/DX;static _Thread_
     S_ for(int i=3;i<NX-3;i++){float d=mm[j][i]*mm[j][i]*rd*(fx[i+1]-fx[i]+V1[i]*(a+b*.5f*(ps[j+1][i]+ps[j][i]))/mv_[j+1][i]-V[i]*(a+b*.5f*(ps[j][i]+ps[j-1][i]))/mv_[j][i]);D[k][i]=d;S[i]+=d;Dv[j][k][i]=d/(a+b*ps[j][i]);}
     if(last)S_ for(int i=3;i<NX-2;i++){Fx[j][k][i]+=fx[i]*ds;Fy[j][k][i]+=ds*V[i]*(a+b*.5f*(ps[j][i]+ps[j-1][i]))/mv_[j][i];if(j==NY-4)Fy[j+1][k][i]+=ds*V1[i]*(a+b*.5f*(ps[j+1][i]+ps[j][i]))/mv_[j+1][i];}}
   R1 c;memset(c,0,sizeof c);memset(Ml[0],0,sizeof(R1));for(int k=1;k<L;k++)S_ for(int i=3;i<NX-3;i++){c[i]+=D[k-1][i];Ml[k][i]=B[k]*S[i]-c[i];}
-  if(keep)memcpy(M[j],Ml,sizeof(R3));if(last)FK S_ for(int i=3;i<NX-3;i++)Fz[j][k][i]+=Ml[k][i]*ds;
+  if(mc_)memcpy(mc_[j],Ml,sizeof(R3));if(keep)memcpy(M[j],Ml,sizeof(R3));if(last)FK S_ for(int i=3;i<NX-3;i++)Fz[j][k][i]+=Ml[k][i]*ds;
   FK{const float*m0=Ml[k],*m1=Ml[k<L-1?k+1:0],*T=W1[j][k],*Tm=W1[j][MAX(k-1,0)],*Tp=W1[j][MIN(k+1,L-1)],*s_=st[j][k];float a=A[k+1]-A[k],b=B[k+1]-B[k];float*restrict X=th[j][k];/* W1: temperatures at the start of this stage; Ml[0] is zero */
     S_ for(int i=3;i<NX-3;i++)X[i]+=ds*(s_[i]-.5f/(a+b*ps[j][i])*(m0[i]*(T[i]-Tm[i])+m1[i]*(Tp[i]-T[i])));}
   S_ for(int i=3;i<NX-3;i++)W2[j][0][i]=ps[j][i]-ds*S[i];}
+static void push2(int j,float ds,float (*c)[L][NX],float (*g)[L][NX],const float (*qq_)[NX]){float rd=1/DX;enum{F,V,E,Z};FK{float*restrict U=u[j][k],*restrict Y=v[j][k];const float*f=c[F][k],*al_=c[V][k],*e=c[E][k],*z=c[Z][k],*q=qn[j][k],*f1=g[F][k],*a1=g[V][k],*e1=g[E][k],*z1=g[Z][k],*q1=qq_[k];
+      S_ for(int i=3;i<NX-3;i++){U[i]-=ds*mu_[j][i]*rd*(f[i]-f[i-1]+.5f*(al_[i]+al_[i-1])*(q[i]-q[i-1])+.5f*(e[i]+e[i-1])*(z[i]-z[i-1]));Y[i]-=ds*mv_[j][i]*rd*(f[i]-f1[i]+.5f*(al_[i]+a1[i])*(q[i]-q1[i])+.5f*(e[i]+e1[i])*(z[i]-z1[i]));}}}
 static void fast(int n,float ds,int last){float kd=.03f*DX/ds; /* damping of divergent noise. Rows are worked off in one sweep, so that everything stays in the processor's cache */
 #pragma omp parallel
-  {static _Thread_local float b[2][3][L][NX];int me=omp_get_thread_num(),nt=omp_get_num_threads(),a=3+(NY-6)*me/nt,z=3+(NY-6)*(me+1)/nt;
-    for(int s=0;s<n;s++){float g=s?.1f:0;press(a-1,g,b[(a-1)&1][0],b[(a-1)&1][1],b[(a-1)&1][2]);
+  {static _Thread_local float b[2][3][L][NX];static _Thread_local float (*nb)[4][L][NX],(*qk)[L][NX];if(nh&&!nb){nb=al(2*sizeof(*nb));qk=al(2*sizeof(R3));}int me=omp_get_thread_num(),nt=omp_get_num_threads(),a=3+(NY-6)*me/nt,z=3+(NY-6)*(me+1)/nt;
+    for(int s=0;s<n;s++){float g=s?.1f:0;press(a-1,g,b[(a-1)&1][0],b[(a-1)&1][1],b[(a-1)&1][2]);if(nh){int o=(a-1)&1;extra(a-1,b[o][0],b[o][1],nb[o][0],nb[o][1],nb[o][2],nb[o][3]);memcpy(qk[o],qn[a-1],sizeof(R3));}
 #pragma omp barrier
-      for(int j=a;j<z;j++){int o=j&1,p=o^1;press(j,g,b[o][0],b[o][1],b[o][2]);push(j,ds,kd,b[o][0],b[o][1],b[o][2],b[p][0],b[p][1],b[p][2]);if(j>a)mass(j-1,ds,s==n-1,last);}
+      for(int j=a;j<z;j++){int o=j&1,p=o^1;press(j,g,b[o][0],b[o][1],b[o][2]);push(j,ds,kd,b[o][0],b[o][1],b[o][2],b[p][0],b[p][1],b[p][2]);if(nh){extra(j,b[o][0],b[o][1],nb[o][0],nb[o][1],nb[o][2],nb[o][3]);memcpy(qk[o],qn[j],sizeof(R3));push2(j,ds,nb[o],nb[p],(const float(*)[NX])qk[p]);}if(j>a){mass(j-1,ds,s==n-1,last);if(nh)nhrow(j-1,ds,last);}}
 #pragma omp barrier
-      mass(z-1,ds,s==n-1,last);
+      mass(z-1,ds,s==n-1,last);if(nh)nhrow(z-1,ds,last);
 #pragma omp barrier
       for(int j=a;j<z;j++){S_ for(int i=3;i<NX-3;i++){psp[j][i]=ps[j][i];ps[j][i]=W2[j][0][i];}}
 #pragma omp barrier
@@ -91,11 +117,14 @@ PAR for(int j=3;j<NY-3;j++)FK{const float*U=u[j][k],*V=v[j][k],*T=th[j][k],*Vp=v
         if(k)x-=.25f/d*(M[j][k][i]+M[j-1][k][i])*(V[i]-V[i-NX]);if(k<L-1)x-=.25f/d*(M[j][k+1][i]+M[j-1][k+1][i])*(V[i+NX]-V[i]);
         float fe=.5f*(fc[j][i]+fc[j-1][i])+uu*my_[j][i]-vv*mx_[j][i];sv[j][k][i]=x-fe*uu+ksp*(V[i+1]+V[i-1]+V[i+SJ]+V[i-SJ]-4*vv);}
     S_ for(int i=3;i<NX-3;i++){float uu=.5f*(U[i]+U[i+1]),vv=.5f*(V[i]+Vp[i]),m=mm[j][i]*c6;st[j][k][i]=-(ADV5(T,1,uu*m)+ADV5(T,SJ,vv*m))+ksp*.5f*(T[i+1]+T[i-1]+T[i+SJ]+T[i-SJ]-4*T[i]);}}}
+static void sloww(void){float c6=1/(60*DX);const int SJ=NX*L;
+PAR for(int j=3;j<NY-3;j++)FK{int ku=MAX(k-1,0),kd=k?k+1:1;float a=A[k+1]-A[ku],b=B[k+1]-B[ku];const float*U=u[j][ku],*Y=u[j][k],*V=v[j][ku],*G=v[j][k],*V1=v[j+1][ku],*G1=v[j+1][k],*X=w[j][k],*Xu=w[j][ku],*Xd=kd<L?w[j][kd]:wsf[j],*m_=M[j][k];
+    S_ for(int i=3;i<NX-3;i++){float uu=.25f*(U[i]+U[i+1]+Y[i]+Y[i+1]),vv=.25f*(V[i]+V1[i]+G[i]+G1[i]),m=mm[j][i]*c6;sw[j][k][i]=-(ADV5(X,1,uu*m)+ADV5(X,SJ,vv*m))-(k?m_[i]*(Xd[i]-Xu[i])/(a+b*ps[j][i]):0);}}}
 /* ---- transport of vapour, cloud, rain and snow: third order, no new extremes, exact mass (Leonard) ---- */
 static inline float face(float qu,float qc_,float qd,float c){float f=.5f*(qd+qc_)-.5f*c*(qd-qc_)-(1-c*c)/6*(qd-2*qc_+qu),r=qu+(qc_-qu)/MAX(c,1e-3f),lo=MIN(qc_,qd),hi=MAX(qc_,qd),rl=MIN(qc_,r),rh=MAX(qc_,r);lo=MAX(lo,rl);hi=MIN(hi,rh);return lo>hi?qc_:CLIP(f,lo,hi);}
 static void tracers(void){float rd=1/DX;const int SJ=NX*L; /* Fx.. hold the mass that crossed each face during the step */
 PAR for(int j=0;j<NY;j++)FK{float a=A[k+1]-A[k],b=B[k+1]-B[k];S_ FI d1[j][k][i]=a+b*ps0[j][i];}
-  for(int n=0;n<4+smo;n++){float (*q)[L][NX]=Q[n],(*w)[L][NX]=W2;
+  for(int n=0;n<6;n++){if((n==4&&!smo)||(n==5&&!gra))continue;float (*q)[L][NX]=Q[n],(*w)[L][NX]=W2;
 PAR for(int j=0;j<NY;j++)FK{float f[NX+1];const float*x=q[j][k],*F=Fx[j][k],*d=d1[j][k];if(j<3||j>=NY-3){memcpy(w[j][k],x,sizeof(R1));continue;}
       S_ for(int i=3;i<NX-2;i++){float g=F[i]*rd,c1=g/d[i-1]*mm[j][i-1]*mm[j][i-1],c2=-g/d[i]*mm[j][i]*mm[j][i];f[i]=g*(g>0?face(x[i-2],x[i-1],x[i],c1):face(x[i+1],x[i],x[i-1],c2));}
       memcpy(w[j][k],x,sizeof(R1));S_ for(int i=3;i<NX-3;i++){float m2=mm[j][i]*mm[j][i],dn=d[i]-m2*rd*(F[i+1]-F[i]);w[j][k][i]=(x[i]*d[i]-m2*(f[i+1]-f[i]))/dn;d2[j][k][i]=dn;}}
@@ -156,13 +185,26 @@ static void radar(int j,float d,float T[L][NX],float p[L][NX],float dp[L][NX],fl
 static void radtime(void){ /* which piece of time the radar maps are for */
   if(nslot){rnow=aloft=noecho=etop=dries=0;for(int n=0;n<nslot;n++)if(tnow>=slot_[3*n]-1e-6&&tnow<slot_[3*n+1]-1e-6){rnow=rad_[5*n];aloft=rad_[5*n+1];noecho=rad_[5*n+2];etop=rad_[5*n+3];dries=rad_[5*n+4];rwt=slot_[3*n+2];}return;}
   int nb=nrad-(rtail>0),q=(int)floor(tnow+nb+1e-6);rnow=tnow<-1e-6?(q>=0&&q<nb?rad_[q]:0):tnow<rtail-1e-6?rad_[nb]:0;}
+/* graupel and hail in one layer of one column (rates after Lin et al. 1983 and Hong and Lim 2006, one mean density): falls, sweeps up cloud drops and rain, forms where rain meets ice, melts below the freezing level */
+static float N0G=4e5f,RHG=600.f;
+static inline void hailcell(float d,float r,float m,float sq,float P,float*T,float*q,float*li,float*ra,float*s,float gn,float*G,float*f){float g=*G+gn,t=*T;
+  if(t<273.15f&&*ra>5e-5f&&*s>5e-5f){float y=1-expf(-d*2.5f*(*ra+*s)),a=*ra*y*(*s/(*ra+*s)),b=*s*y*(*ra/(*ra+*s));*ra-=a;*s-=b;g+=a+b;t+=LF/CP*a;}
+  float c=r*g+1e-9f,l=sqrtf(sqrtf(3.1416f*RHG*N0G/c)),v=MIN(330*17.84f/6*sqrtf(RHG/500)*expf(-.8f*logf(l))*sq,30.f),x=d*v*r/m;g=(g+*f*d/m)/(1+x);*f=g*x*m/d;
+  if(g>1e-7f){float il=1/l,cw=.785f*N0G*330*4.694f*expf(-3.8f*logf(l))*sq,y=*li*(1-expf(-d*cw));*li-=y;if(t<273.15f){g+=y;t+=LF/CP*y;}else *ra+=y;
+    if(*ra>1e-6f&&t<273.15f){float lr=sqrtf(sqrtf(3.1416f*1000*8e6f/(r**ra))),ir=1/lr,vr=36.34f*powf(r**ra*1e-3f,.1364f)*sq,ce=9.87f*8e6f*N0G*fabsf(v-vr)*1000/r*(5*ir*ir*ir*ir*ir*ir*il+2*ir*ir*ir*ir*ir*il*il+.5f*ir*ir*ir*ir*il*il*il);y=MIN(ce*d,*ra*.8f);float mxf=MAX(273.15f-t,0.f)*CP/LF;y=MIN(y,mxf);*ra-=y;g+=y;t+=LF/CP*y;}
+    float ka=.024f+7e-5f*(t-273.15f),dv=2.2e-5f*(1e5f/P),ve=.78f*il*il+.31f*.85f*1.827f*sqrtf(330*sq/1.4e-5f)*expf(-2.9f*logf(l));
+    if(t>273.15f){float w_=ka*(t-273.15f)+LV*dv*r*(*q-3.8e-3f*1e5f/P);y=MAX(w_,0.f)*2*3.1416f*N0G/(r*LF)*ve*d;y=MIN(MIN(y,g),(t-273.15f)*CP/LF);g-=y;*ra+=y;t-=LF/CP*y;}
+    else{float Qi=qsi(t,P),ls=LV+LF,ab=ls*ls/(ka*RV*t*t)+1/(r*Qi*dv);y=(*q/Qi-1)*2*3.1416f*N0G/(r*ab)*ve*d;float cap=(*q-Qi)/(1+ls*ls*Qi/(CP*RV*t*t));y=*q>Qi?MIN(y,.5f*cap):MAX(MAX(y,cap),-g);*q-=y;g+=y;t+=ls/CP*y;}}
+  *T=t;*G=g;}
+static int lab=0; /* a flat world without sun or friction, to test single storms */
 static void physrow(int j,float d,int cu){
-  static _Thread_local R3 T,p,dp,ex,z,uc,vc,tl,qt,rho,Km,Kh,a,b,c,ah,bh,ch,N2,th0,qi;static _Thread_local float zh[L+1][NX],pi_[L+1][NX];R1 psr,thv0,wsp,rib,cdm,cdh,H,E,us_,hp,ztop;
+  static _Thread_local R3 T,p,dp,ex,z,uc,vc,tl,qt,rho,Km,Kh,a,b,c,ah,bh,ch,N2,th0,qi;static _Thread_local float zh[L+1][NX],pi_[L+1][NX];R1 rb;memcpy(rb,rain[j],sizeof rb);R1 psr,thv0,wsp,rib,cdm,cdh,H,E,us_,hp,ztop;
   S_ FI{psr[i]=ps[j][i];zh[L][i]=0;}
   FK S_ FI{float b1=A[k+1]+B[k+1]*ps[j][i],a1=A[k]+B[k]*ps[j][i],P=.5f*(a1+b1),x=expf(KAP*logf(P*1e-5f));dp[k][i]=b1-a1;p[k][i]=P;ex[k][i]=x;T[k][i]=th[j][k][i]*x;th0[k][i]=th[j][k][i];rho[k][i]=P/(R*T[k][i]*(1+.608f*qv[j][k][i]));}
   for(int k=L-1;k>=0;k--)S_ FI{float h=dp[k][i]/(GR*rho[k][i]);z[k][i]=zh[k+1][i]+.5f*h;zh[k][i]=zh[k+1][i]+h;}
   FK S_ for(int i=0;i<NX;i++){int i1=i<NX-1?i+1:i;uc[k][i]=.5f*(u[j][k][i]+u[j][k][i1]);vc[k][i]=.5f*(v[j][k][i]+v[MIN(j+1,NY-1)][k][i]);}
   static _Thread_local R3 uo,vo;memcpy(uo,uc,sizeof uo);memcpy(vo,vc,sizeof vo);
+  if(lab){FK S_ FI tu[j][k][i]=tv[j][k][i]=0;goto water;}
   /* 1 radiation */ FK S_ FI T[k][i]+=hr[j][k][i]*d;
   /* 2 surface: drag, heat and moisture exchange, energy balance of the ground */
   R1 cxr,cyr;if(cur){memcpy(cxr,cx[j],sizeof cxr);memcpy(cyr,cy[j],sizeof cyr);}else{memset(cxr,0,sizeof cxr);memset(cyr,0,sizeof cyr);}
@@ -211,7 +253,7 @@ static void physrow(int j,float d,int cu){
    tri(0,am,b,cm_,uc);tri(0,am,b,cm_,vc);tri(0,ah,bh,ch,tl);tri(0,ah,bq,ch,qt);
    FK S_ FI{float q=qc[j][k][i],qn=q;/* the cloud water keeps its share, condensation below sorts it out */qv[j][k][i]=MAX(qt[k][i]-qn,1e-8f);qc[j][k][i]=MIN(qn,qt[k][i]);T[k][i]=(tl[k][i]+LV/CP*qc[j][k][i]/ex[k][i])*ex[k][i];}
    FK S_ FI{tu[j][k][i]=uc[k][i]-uo[k][i];tv[j][k][i]=vc[k][i]-vo[k][i];}}
-  R1 rb;S_ FI rb[i]=rain[j][i];if(rnow)radar(j,d,T,p,dp,z);
+  S_ FI rb[i]=rain[j][i];if(rnow)radar(j,d,T,p,dp,z);
   if(smo){static _Thread_local R3 bs,xs;FK S_ FI{float g=d*GR/dp[k][i];bs[k][i]=1+g*((k?Kh[k-1][i]:0)+(k<L-1?Kh[k][i]:rho[k][i]*(land[j][i]>.5f?.0015f:.0005f)));xs[k][i]=sk[j][k][i];}
     for(int i=3;i<NX-3;i++)if(src_[j][i]>0){float hl=fmodf(hourUTC+lon[j][i]/15+48,24),y=(hl-15.5f)/3.5f,e=src_[j][i]*(.35f+1.65f*expf(-.5f*y*y))/.953f*d,hi_=hp[i]<300?300:hp[i],up=frp[j][i]>300?.4f:frp[j][i]>50?.25f:.1f,top=1.4f*hi_+400,m0=0,m1=0;/* fires burn most in the afternoon; the hottest lift part of their smoke above the mixed layer */for(int k=0;k<L;k++){float m=dp[k][i]/GR;if(z[k][i]<hi_)m0+=m;else if(z[k][i]<top)m1+=m;}
       if(m1<=0)up=0;for(int k=0;k<L;k++){if(z[k][i]<hi_)xs[k][i]+=e*(1-up)/m0;else if(z[k][i]<top)xs[k][i]+=e*up/m1;}}
@@ -223,24 +265,27 @@ static void physrow(int j,float d,int cu){
         for(int s=0;s<2;s++){float pp=p[k+1][i]*expf(lp*(s+.5f)/2),q=qsm(t,pp),g=(R*t/CP+LV*q/CP)/(1+LV*LV*q/(CP*RV*t*t));t+=g*lp/2;}tm[k]=t;float bu=t*(1+.608f*qsm(t,p[k][i]))-T[k][i]*(1+.608f*qv[j][k][i]);if(bu>0){top=k;cape+=R*bu*-lp;}else{cin+=R*-bu*-lp;if(top<bb&&k<top-1)break;if(cape==0&&cin>60)break;}}
       if(top<bb-1&&cape>100&&cape>2*cin&&p[bb][i]-p[top][i]>2.2e4f){float tau=cape>600?2400:3600,Pq=0,Pt=0,dq[L],dT[L];for(int k=top;k<=bb;k++){float m=dp[k][i]/GR,q=.8f*qsm(tm[k],p[k][i]);dq[k]=(q-qv[j][k][i])*dc/tau;dT[k]=(tm[k]-T[k][i])*dc/tau;Pq-=dq[k]*m;Pt+=CP/LV*dT[k]*m;}
         if(Pq>0&&Pt>0){float ft=Pt>Pq?Pq/Pt:1,fq=Pt<Pq?Pt/Pq:1,w=MIN((cape-100)/200,1.f)*P_CU;for(int k=top;k<=bb;k++){T[k][i]+=w*ft*dT[k];qv[j][k][i]=MAX(qv[j][k][i]+w*fq*dq[k],1e-7f);}rain[j][i]+=w*MIN(Pt,Pq);}}}}
-  /* 5 cloud, rain and snow */
-  R1 fr,fs_,fi;S_ FI{fr[i]=fs_[i]=fi[i]=0;}
-  FK S_ FI{float t=T[k][i],P=p[k][i],r=rho[k][i],q=qv[j][k][i],w=qc[j][k][i],ra=qr[j][k][i],s=qs[j][k][i],m=dp[k][i]/GR,sq=sqrtf(1.2f/r);
+  water:; /* 5 cloud, rain and snow */
+  R1 fr,fs_,fi,fg;S_ FI{fr[i]=fs_[i]=fi[i]=fg[i]=0;}
+  R1 gnw;FK{S_ FI{float t=T[k][i],P=p[k][i],r=rho[k][i],q=qv[j][k][i],w=qc[j][k][i],ra=qr[j][k][i],s=qs[j][k][i],m=dp[k][i]/GR,sq=sqrtf(1.2f/r);
       /* what falls in from above, with an implicit rule that is stable for any speed */
       float ro=r*ra+1e-9f,vr=36.34f*powf(ro*1e-3f,.1364f)*sq,vs=1.05f*powf(r*s*1e3f+1e-3f,.08f)*powf(1.2f/r,.35f);vr=MIN(vr,9.5f);float x=d*vr*r/m;ra=(ra+fr[i]*d/m)/(1+x);fr[i]=ra*x*m/d;x=d*vs*r/m;s=(s+fs_[i]*d/m)/(1+x);fs_[i]=s*x*m/d;
       float fl=fliq(t),vi=.35f*(1-fl);x=d*vi*r/m;w=(w+fi[i]*d/m)/(1+x);fi[i]=w*x*m/d;
-      /* condensation */ float Lh=LV+(1-fl)*LF,mx=d*4.2e-3f;/* at most 15 K an hour, so that a single cell cannot run away */for(int it=0;it<2;it++){float Qs=qsm(t,P),g=1+Lh*Lh*Qs/(CP*RV*t*t),y=(q-Qs)/g;y=CLIP(y,-w,mx*CP/Lh);mx-=MAX(y,0.f)*Lh/CP;q-=y;w+=y;t+=Lh/CP*y;}
+      /* condensation */ float Lh=LV+(1-fl)*LF,mx=d*nhcap;/* at most 15 K an hour, so that a single cell cannot run away */for(int it=0;it<2;it++){float Qs=qsm(t,P),g=1+Lh*Lh*Qs/(CP*RV*t*t),y=(q-Qs)/g;y=CLIP(y,-w,mx*CP/Lh);mx-=MAX(y,0.f)*Lh/CP;q-=y;w+=y;t+=Lh/CP*y;}
       float Qw=qsw(t,P),Qi=qsi(t,P),li=w*fl,ii=w-li,y;
       /* cloud drops become rain, ice crystals become snow */ y=MIN(d*1.2e-3f*MAX(li-4e-4f,0.f),li);li-=y;ra+=y;float c0=(t>258?1.f:.6f)*1e-3f*P_AUT;y=MIN(d*c0*MAX(ii-5e-5f,0.f),ii);ii-=y;s+=y;
-      /* rain and snow sweep up cloud */ float r8=powf(r*ra+1e-12f,.875f);y=li*(1-expf(-d*2.2f*1.9f*r8*sq));li-=y;ra+=y;float cold=t<273.15f?1.f:0.f,sw=powf(r*s+1e-12f,.8f);y=li*(1-expf(-d*6.f*sw*sq))*cold;li-=y;s+=y;t+=LF/CP*y;y=ii*(1-expf(-d*1.5f*sw*sq));ii-=y;s+=y;
+      /* rain and snow sweep up cloud */ float r8=powf(r*ra+1e-12f,.875f);y=li*(1-expf(-d*2.2f*1.9f*r8*sq));li-=y;ra+=y;float cold=t<273.15f?1.f:0.f,sw=powf(r*s+1e-12f,.8f);float gn=0;y=li*(1-expf(-d*6.f*sw*sq))*cold;if(gra){float h=CLIP((li-4e-4f)*1.2e3f,0.f,1.f)*y,x2=MIN(h,.5f*s);s-=x2;gn=h+x2;s-=h;}li-=y;s+=y;t+=LF/CP*y;y=ii*(1-expf(-d*1.5f*sw*sq));ii-=y;s+=y;
       /* snow grows from vapour or evaporates; it melts in warm air; rain evaporates */
       float n0=2e6f*expf(.12f*CLIP(273.15f-t,0.f,35.f)),lm=sqrtf(sqrtf(3.1416f*100*n0/(r*s+1e-9f))),li2=1/lm,ka=.024f+7e-5f*(t-273.15f),dv=2.2e-5f*(1e5f/P),ls=LV+LF,ve=.65f*li2*li2+.44f*.84f*sqrtf(11.7f*sq/1.4e-5f)*1.13f*powf(li2,2.21f);
       float ab=ls*ls/(ka*RV*t*t)+1/(r*Qi*dv),rate=2*3.1416f*n0*2/(r*ab)*ve*(1)*(s>1e-9f);y=(q/Qi-1)*rate*d;float cap=(q-Qi)/(1+ls*ls*Qi/(CP*RV*t*t));y=q>Qi?MIN(y,.8f*cap):MAX(MAX(y,cap),-s);y=t<273.15f||q<Qi?y:0;q-=y;s+=y;t+=ls/CP*y;
       /* crystals start by themselves where air is moist over ice */ y=t<263?MAX(.12f*(q-1.02f*Qi),0.f)*d/600:0;q-=y;ii+=y;t+=ls/CP*y;
       float tw=ka*(t-273.15f)+LV*dv*r*(q-3.8e-3f*1e5f/P);y=MAX(tw,0.f)*2*3.1416f*n0/(r*LF)*ve*d*(1.f)*(t>273.15f);y=MIN(MIN(y,s),MAX(t-273.15f,0.f)*CP/LF);s-=y;ra+=y;t-=LF/CP*y;
       Qw=qsw(t,P);float rq=r*ra*1e-3f+1e-15f,ev=q<Qw?(1.6f+124.9f*powf(rq,.2046f))*powf(rq,.525f)/(2.55e8f/(P*Qw)+5.4e5f)*(Qw-q)/(1e-3f*r*Qw)*d:0;ev=MIN(MIN(ev,ra),.7f*MAX(Qw-q,0.f)/(1+LV*LV*Qw/(CP*RV*t*t)));ra-=ev;q+=ev;t-=LV/CP*ev;
-      /* rain freezes high in the cold air; near the ground it may stay liquid and freeze on contact */ y=t<268?ra*(1-expf(-d*(268-t)*4e-4f)):0;ra-=y;s+=y;t+=LF/CP*y;
+      /* rain freezes high in the cold air; near the ground it may stay liquid and freeze on contact */ y=t<268?ra*(1-expf(-d*(268-t)*4e-4f)):0;ra-=y;if(gra)gn+=y;else s+=y;t+=LF/CP*y;
+      gnw[i]=gn;
       T[k][i]=t;qv[j][k][i]=q;qc[j][k][i]=li+ii;qr[j][k][i]=ra;qs[j][k][i]=s;}
+    if(gra)for(int i=0;i<NX;i++)if(gnw[i]>1e-10f||qg[j][k][i]>1e-9f||fg[i]>1e-9f||(T[k][i]<273.15f&&qr[j][k][i]>5e-5f&&qs[j][k][i]>5e-5f)){float w=qc[j][k][i],li=w*fliq(T[k][i]),ii=w-li;hailcell(d,rho[k][i],dp[k][i]/GR,sqrtf(1.2f/rho[k][i]),p[k][i],&T[k][i],&qv[j][k][i],&li,&qr[j][k][i],&qs[j][k][i],gnw[i],&qg[j][k][i],&fg[i]);qc[j][k][i]=li+ii;}}
+  if(gra)S_ FI{rain[j][i]+=fg[i]*d;hail[j][i]+=fg[i]*d;}
   S_ FI{rain[j][i]+=(fr[i]+fs_[i]+fi[i])*d;snow[j][i]+=(fs_[i]+fi[i])*d;if(Ts[j][i]<274.f&&land[j][i]>.5f)swe[j][i]+=(fs_[i]+fi[i])*d;}
   if(smo){R1 cl_;memset(cl_,0,sizeof cl_);FK S_ FI{cl_[i]=cl_[i]>0||qc[j][k][i]>1e-5f?1:0;float rr=MIN((rain[j][i]-rb[i])/d*3600,20.f),la_=rr>.02f&&cl_[i]>0?(qc[j][k][i]>1e-5f?2.5e-4f:4e-5f)*sqrtf(rr)*rr/(rr+.3f):0;sk[j][k][i]*=expf(-la_*d);}} /* washed out by rain */
   if(nrad)S_ FI rmod[j][i]+=((rain[j][i]-rb[i])/d-rmod[j][i])*d/900;
@@ -280,7 +325,7 @@ PAR for(int j=0;j<NY;j++)FK for(int i=0;i<NX;i++){if(i==15&&j>=15&&j<NY-15)i=NX-
   relax0(t);}
 static void relax0(double t){float w=b0<NT_-1?(t-gtimes[b0])/(gtimes[b0+1]-gtimes[b0]):0;w=CLIP(w,0.f,1.f);float f=dt/120;
 #define RX(X,Y,r_) X[j][k][i]+=(r_)*((1-w)*Y[0][j][k][i]+w*Y[1][j][k][i]-X[j][k][i]);
-PAR for(int j=0;j<NY;j++)FK for(int i=0;i<NX;i++){if(i==15&&j>=15&&j<NY-15)i=NX-15;float r=W[j][i];RX(u,Bu,r)RX(v,Bv,r)RX(th,Bt,r)RX(qv,Bq,r)if(r>.9f)qc[j][k][i]=qr[j][k][i]=qs[j][k][i]=0;if(k==0)ps[j][i]+=r*((1-w)*Bp[0][j][i]+w*Bp[1][j][i]-ps[j][i]);}
+PAR for(int j=0;j<NY;j++)FK for(int i=0;i<NX;i++){if(i==15&&j>=15&&j<NY-15)i=NX-15;float r=W[j][i];RX(u,Bu,r)RX(v,Bv,r)RX(th,Bt,r)RX(qv,Bq,r)if(r>.9f){qc[j][k][i]=qr[j][k][i]=qs[j][k][i]=0;if(gra)qg[j][k][i]=0;}if(k==0)ps[j][i]+=r*((1-w)*Bp[0][j][i]+w*Bp[1][j][i]-ps[j][i]);}
   /* the sponge under the lid covers the whole width */
 PAR for(int j=3;j<NY-3;j++)for(int k=0;k<4;k++){float rr=.004f*(4-k)*f;for(int i=3;i<NX-3;i++){RX(u,Bu,rr)RX(v,Bv,rr)RX(th,Bt,rr)}}}
 /* ---- observations: optimal interpolation of what the reports say minus what the model has ---- */
@@ -413,9 +458,11 @@ PAR for(int m=0;m<n;m++){int j=q[2*m]/NX,i=q[2*m]%NX;float w=((float*)q)[2*m+1],
   for(int m=0;m<n;m++){int j=q[2*m]/NX,i=q[2*m]%NX;float*r=o+(size_t)m*3*L;FK{th[j][k][i]+=r[k];u[j][k][i]+=r[L+k];v[j][k][i]+=r[2*L+k];}}}
 static int nsub=4,n0sub=2; /* short steps for the fast waves in one step */
 static void step(int n){
-tnow_=tnow;PAR for(int j=0;j<NY;j++){FK S_ FI mf[j][k][i]=1+.608f*qv[j][k][i]-qc[j][k][i]-qr[j][k][i]-qs[j][k][i];memcpy(u0[j],u[j],sizeof(R3));memcpy(v0[j],v[j],sizeof(R3));memcpy(t0[j],th[j],sizeof(R3));memcpy(ps0[j],ps[j],sizeof(R1));memcpy(W1[j],th[j],sizeof(R3));memset(Fx[j],0,sizeof(R3));memset(Fy[j],0,sizeof(R3));memset(Fz[j],0,sizeof(R3));}
-  TM(1,exner())for(int s=0;s<3;s++){TM(0,slow())if(s)
+tnow_=tnow;PAR for(int j=0;j<NY;j++){FK S_ FI mf[j][k][i]=1+.608f*qv[j][k][i]-qc[j][k][i]-qr[j][k][i]-qs[j][k][i];if(gra)FK S_ FI mf[j][k][i]-=qg[j][k][i];memcpy(u0[j],u[j],sizeof(R3));memcpy(v0[j],v[j],sizeof(R3));memcpy(t0[j],th[j],sizeof(R3));memcpy(ps0[j],ps[j],sizeof(R1));memcpy(W1[j],th[j],sizeof(R3));memset(Fx[j],0,sizeof(R3));memset(Fy[j],0,sizeof(R3));memset(Fz[j],0,sizeof(R3));}
+  if(nh){PAR for(int j=0;j<NY;j++){memcpy(w0[j],w[j],sizeof(R3));memcpy(qn0[j],qn[j],sizeof(R3));}}
+  TM(1,exner())for(int s=0;s<3;s++){TM(0,slow())if(nh)TM(0,sloww())if(s)
 PAR for(int j=0;j<NY;j++){memcpy(W1[j],th[j],sizeof(R3));memcpy(u[j],u0[j],sizeof(R3));memcpy(v[j],v0[j],sizeof(R3));memcpy(th[j],t0[j],sizeof(R3));memcpy(ps[j],ps0[j],sizeof(R1));}
+    if(nh){PAR for(int j=2;j<NY-2;j++){if(s){memcpy(w[j],w0[j],sizeof(R3));memcpy(qn[j],qn0[j],sizeof(R3));}tops(j,ps0[j],(const float(*)[NX])t0[j],zb[j]);memcpy(zo[j],zb[j],sizeof(R3));}}
     memcpy(psp,ps,sizeof ps);TM(1,fast(s==2?nsub:s?nsub/2:n0sub,s==0?dt/3/n0sub:dt/nsub,s==2))chk("fast");}
   calm();tame();chk("calm");
   TM(2,tracers())chk("tracers");static int every;if(!every)every=(int)(900/dt+.5);int cu=n%5==0?5:0;double hh=tnow;
@@ -456,6 +503,14 @@ static void columns(const char*fn){FILE*f=fopen(fn,"ab");static float o[5+4*L][N
 PAR for(int y=0;y<NY/2;y++)for(int x=0;x<NX/2;x++){int j=2*y,i=2*x;o[0][y][x]=ps[j][i];o[1][y][x]=T2[j][i];o[2][y][x]=Q2[j][i];o[3][y][x]=U10[j][i];o[4][y][x]=V10[j][i];
   FK{float p=.5f*(A[k]+A[k+1]+(B[k]+B[k+1])*ps[j][i]);o[5+k][y][x]=th[j][k][i]*expf(KAP*logf(p*1e-5f));o[5+L+k][y][x]=.5f*(u[j][k][i]+u[j][k][i+1]);o[5+2*L+k][y][x]=.5f*(v[j][k][i]+v[j+1][k][i]);o[5+3*L+k][y][x]=qv[j][k][i];}}
   fwrite(o,sizeof o,1,f);fclose(f);}
+/* what storms do, every minute looked at, every quarter of an hour written: rain of the quarter hour (mm), strongest echo of the column (dBZ), fastest rise (m/s), turning of the updraft 2 to 5 km up (m2/s2), strongest gust at the ground (m/s), height of the 18 dBZ echo (km) */
+static FILE*sto_;static float (*sx)[NY][NX];static void storms(int n){if(!sx){sx=al(9*sizeof(A2));memcpy(sx[8],rain,sizeof(A2));}
+PAR for(int j=6;j<NY-6;j++)for(int i=6;i<NX-6;i++){float P=ps[j][i],z=0,uh=0,mw=0,e=-20,et=0,ug=0,shi=0,z0=-1,z20=-1;/* hail size after Witt et al. 1998 from the echo above the freezing level */float tb=0;for(int k=L-1;k>1;k--){float a=A[k]+B[k]*P,b=A[k+1]+B[k+1]*P,p=.5f*(a+b),t=th[j][k][i]*powf(p*1e-5f,KAP),r=p/(R*t),h=(b-a)/(r*GR),wv=nh?.5f*(w[j][k][i]+(k<L-1?w[j][k+1][i]:0)):0;z+=.5f*h;mw=MAX(mw,wv);
+      if(z>2000&&z<5000){float vo=mm[j][i]/DX*.25f*((v[j][k][i+1]+v[j+1][k][i+1]-v[j][k][i-1]-v[j+1][k][i-1])-(u[j+1][k][i]+u[j+1][k][i+1]-u[j-1][k][i]-u[j-1][k][i+1]));uh+=wv*vo*h;}
+      if(z<400){float a_=.5f*(u[j][k][i]+u[j][k][i+1]),b_=.5f*(v[j][k][i]+v[j+1][k][i]);ug=MAX(ug,sqrtf(a_*a_+b_*b_));}
+      float zr=2.0e4f*powf(MAX(r*qr[j][k][i]*1e3f,1e-6f),1.6f),zs_=(t>273.15f?2.2e4f:2.5e3f)*powf(MAX(r*qs[j][k][i]*1e3f,1e-6f),1.65f),zg=gra?(t>273.15f?1.1e5f:4.5e4f)*powf(MAX(r*qg[j][k][i]*1e3f,1e-6f),1.75f)*sqrtf(4e5f/N0G):0,d=10*log10f(zr+zs_+zg+1e-2f);if(t<273.15f&&z0<0)z0=z;if(t<253.15f&&z20<0)z20=z;if(z0>=0&&d>40){float wt=z20<0?CLIP((z-z0)/3300,0.f,1.f):1,wz=CLIP((d-40)/10,0.f,1.f);shi+=5e-6f*powf(10,.084f*d)*wz*wt*h;}(void)tb;e=MAX(e,d);if(d>18)et=(z+zs[j][i])*1e-3f;z+=.5f*h;}
+    float w1=sqrtf(U10[j][i]*U10[j][i]+V10[j][i]*V10[j][i]),dw=MAX(ug-w1,0.f);sx[1][j][i]=MAX(sx[1][j][i],e);sx[2][j][i]=MAX(sx[2][j][i],mw);if(fabsf(uh)>fabsf(sx[3][j][i]))sx[3][j][i]=uh;sx[4][j][i]=MAX(sx[4][j][i],w1+dw*(rain[j][i]-sx[8][j][i]>.3f?.8f:.4f));sx[5][j][i]=MAX(sx[5][j][i],et);sx[6][j][i]=MAX(sx[6][j][i],2.54f*sqrtf(.1f*shi));sx[7][j][i]=gra?hail[j][i]:0;}
+  if(n%(int)(900/dt+.5)==0&&n){PAR for(int j=0;j<NY;j++)for(int i=0;i<NX;i++)sx[0][j][i]=rain[j][i]-sx[8][j][i];float h=tnow;fwrite(&h,4,1,sto_);fwrite(sx,sizeof(A2),8,sto_);fflush(sto_);memset(sx,0,8*sizeof(A2));memcpy(sx[8],rain,sizeof(A2));}}
 static void rd(void*p,size_t n){if(fread(p,4,n,fin)!=n){fprintf(stderr,"short input\n");exit(2);}}
 static void radtest(void){static float T[L][NX],p[L][NX],dp[L][NX],q[L][NX],tc[L][NX],net[L+1][NX],ts[NX],dn[NX],ol[NX];int n;if(scanf("%d",&n)!=1)return;for(int g=0;g<NGP;g++)if(scanf("%f %f %f %f %f",gw+g,gt+g,kh+g,kd+g,kn+g)!=5)return;for(int i=0;i<n;i++){if(scanf("%f",ts+i)!=1)return;FK if(scanf("%f %f %f %f %f",&p[k][i],&dp[k][i],&T[k][i],&q[k][i],&tc[k][i])!=5)return;}
   lwrad(n,T,p,dp,q,tc,ts,net,dn,ol);for(int i=0;i<n;i++){printf("%f %f",dn[i],ol[i]);FK printf(" %f",(net[k+1][i]-net[k][i])*GR/(CP*dp[k][i])*86400);printf("\n");}}
@@ -515,10 +570,12 @@ int main(int ac,char**av){if(ac==2&&!strcmp(av[1],"rad")){radtest();return 0;}if
   if(getenv("CURU")){FILE*q=fopen(getenv("CURU"),"rb");if(q){cx=al(G2*4);cy=al(G2*4);cur=fread(cx,4,G2,q)==G2&&fread(cy,4,G2,q)==G2;fclose(q);}printf("currents %d\n",cur);}
   float smh=99;if(getenv("SMOKE")){FILE*q=fopen(getenv("SMOKE"),"rb");if(q){src_=al(G2*4);frp=al(G2*4);if(fread(&smh,4,1,q)==1&&fread(src_,4,G2,q)==G2&&fread(frp,4,G2,q)==G2){smo=1;if(smh<90){AL(smi);if(fread(smi,4,(size_t)G2*L,q)!=(size_t)G2*L)smh=99;}}fclose(q);}printf("smoke %d, old smoke from hour %.0f\n",smo,smh);}
   if(smo&&getenv("SMB")){FILE*q=fopen(getenv("SMB"),"rb");float n=0;if(q){if(fread(&n,4,1,q)==1&&n>0&&n<40&&fread(smbt,4,n,q)==(size_t)n){size_t m=(size_t)n*(L/2)*(NY/8)*(NX/8);smb=al(m*4);if(fread(smb,4,m,q)==m)nsmb=n;}fclose(q);}printf("smoke at the edge: %d maps\n",nsmb);}
+  if(getenv("STORM"))sto_=fopen(getenv("STORM"),"wb");if(getenv("NH"))nh=atoi(getenv("NH"));if(nh){AL(w);AL(w0);AL(sw);AL(qn);AL(qn0);AL(zo);AL(zb);AL(mc_);wsf=al(G2*4);nhcap=1;gra=getenv("NOHAIL")?0:1;if(gra){AL(qg);hail=al(G2*4);}}EV("N0G",N0G)EV("RHG",RHG)if(getenv("CAPR"))nhcap=atof(getenv("CAPR"));
   AL(u);AL(v);AL(th);for(int q=0;q<4+smo;q++)AL(Q[q]);AL(u0);AL(v0);AL(t0);AL(su);AL(sv);AL(st);AL(M);AL(Dv);AL(Ph);PTOP=powf(A[0]*1e-5f,KAP);AL(mf);AL(Fx);AL(Fy);AL(Fz);AL(tu);AL(tv);AL(hr);AL(W1);AL(W2);AL(d1);AL(d2);for(int q=0;q<2;q++){AL(Bu[q]);AL(Bv[q]);AL(Bt[q]);AL(Bq[q]);}AL(Iu);AL(Iv);AL(It);AL(Iq);
   for(int j=0;j<NY;j++)for(int i=0;i<NX;i++){int a=MAX(i-1,0),b=MAX(j-1,0);mu_[j][i]=.5f*(mm[j][i]+mm[j][a]);mv_[j][i]=.5f*(mm[j][i]+mm[b][i]);mx_[j][i]=(mm[j][MIN(i+1,NX-1)]-mm[j][a])/(2*DX);my_[j][i]=(mm[MIN(j+1,NY-1)][i]-mm[b][i])/(2*DX);lat[j][i]*=M_PI/180;
       int e=MIN(MIN(i,NX-1-i),MIN(j,NY-1-j));W[j][i]=e<3?1:e<14?.4f*expf(-(e-3)/2.2f)*dt/120:0;}
   tnow=hs;bounds(hs);state_at(hs);
+  if(getenv("LAB")){lab=1;float R0=10000,am=atof(getenv("LAB"));for(int j=0;j<NY;j++)for(int i=0;i<NX;i++){float z=0;for(int k=L-1;k>=0;k--){float P=ps[j][i],a=A[k]+B[k]*P,b=A[k+1]+B[k+1]*P,p=.5f*(a+b),h=R*th[j][k][i]*powf(p*1e-5f,KAP)*(1+.608f*qv[j][k][i])/p*(b-a)/GR;z+=.5f*h;float dx=(i-NX/2)*DX/R0,dy=(j-NY/2)*DX/R0,dz=(z-1400)/1400,r=sqrtf(dx*dx+dy*dy+dz*dz);if(r<1){float c=cosf(1.5708f*r);th[j][k][i]+=am*c*c;}z+=.5f*h;}}}
   FI for(int j=0;j<NY;j++){float P=ps[j][i],t=th[j][L-1][i]*powf(P*1e-5f,KAP);T2[j][i]=t;Q2[j][i]=qv[j][L-1][i];Ts[j][i]=land[j][i]>.5f||ice[j][i]>.5f?t:sst[j][i];if(land[j][i]>.5f&&swe[j][i]<=3)Tg1[j][i]+=.55f*(t-Tg1[j][i]);Tg2[j][i]=.65f*Tg1[j][i]+.35f*tdeep[j][i];Tg3[j][i]=.25f*Tg1[j][i]+.75f*tdeep[j][i];if(ice[j][i]>.5f&&land[j][i]<=.5f)Tg1[j][i]=MIN(.5f*(t+271.4f),271.4f);if(swe[j][i]>8){Tg1[j][i]=MIN(Tg1[j][i],273.2f);Ts[j][i]=MIN(Ts[j][i],273.15f);}U10[j][i]=.7f*u[j][L-1][i];V10[j][i]=.7f*v[j][L-1][i];pblh[j][i]=300;}
   double inh=getenv("INITH")?atof(getenv("INITH")):hs;int own=getenv("INIT")!=0&&inh<=hs+.01; /* INIT: a kept state, put in at hour INITH */
    /* SAVE: hour=file,hour=file */
@@ -528,8 +585,11 @@ int main(int ac,char**av){if(ac==2&&!strcmp(av[1],"rad")){radtest();return 0;}if
     if(n%per==0&&smo){int h=(int)floor(tnow+.5);if(smh<90&&(h==(int)smh||(n==0&&smh<=h))){memcpy(sk,smi,sizeof(A3));smh=99;}if(ac>3&&(h==0||h==6)&&getenv("SMOUT")){FILE*q=fopen(getenv("SMOUT"),h?"ab":"wb");static float o[L/2][NY/2][NX/2];memset(o,0,sizeof o);for(int k=0;k<L;k++)for(int y=0;y<NY;y++)for(int x=0;x<NX;x++)o[k/2][y/2][x/2]+=.125f*sk[y][k][x];if(q){fwrite(o,sizeof o,1,q);fclose(q);}}}
     if(n%per==0&&getenv("INIT")&&fabs(tnow-inh)<.01)printf("kept state at %+.0f h: %s\n",tnow,keepload(getenv("INIT"))?"read":"NOT READ");
     if(n%per==0&&getenv("SAVE")){char b[1500],*q;strncpy(b,getenv("SAVE"),1499);b[1499]=0;for(q=strtok(b,",");q;q=strtok(0,",")){char*e=strchr(q,'=');if(e&&fabs(tnow-atof(q))<.01)keepsave(e+1);}}
-    if(n%per==0){int h=(int)floor(tnow+.5);if(bad(tnow))return 3;if(n>1||n==0){if(h<=0&&(nob||nbo)&&n>=per*(hs<0)){int any=0;for(int q=0;q<nob;q++)any|=fabsf(ob[q].h-h)<.01f;if(any){assim(h,nf);incstat();left=nf;}}}if(!(own&&n==0))if(getenv("SAVEFED")){char b[1500],*q;strncpy(b,getenv("SAVEFED"),1499);b[1499]=0;for(q=strtok(b,",");q;q=strtok(0,",")){char*e=strchr(q,'=');if(e&&atoi(q)==h)keepfed(e+1,left);}}if(h==0&&dmp0==0){memset(rain,0,sizeof rain);memset(snow,0,sizeof snow);}
+    if(n%per==0){int h=(int)floor(tnow+.5);if(bad(tnow))return 3;if(n>1||n==0){if(h<=0&&(nob||nbo)&&n>=per*(hs<0)){int any=0;for(int q=0;q<nob;q++)any|=fabsf(ob[q].h-h)<.01f;if(any){assim(h,nf);incstat();left=nf;}}}if(!(own&&n==0))if(getenv("SAVEFED")){char b[1500],*q;strncpy(b,getenv("SAVEFED"),1499);b[1499]=0;for(q=strtok(b,",");q;q=strtok(0,",")){char*e=strchr(q,'=');if(e&&atoi(q)==h)keepfed(e+1,left);}}if(h==0&&dmp0==0){if(sx)memset(sx,0,9*sizeof(A2));if(gra)memset(hail,0,G2*4);memset(rain,0,sizeof rain);memset(snow,0,sizeof snow);}
       if(h>=dmp0){if(n==0){PAR for(int j=3;j<NY-3;j++)radrow(j,.25);}dump(tnow);if(ac>3){if(he==0){if(h==0)whole(av[3]);}else if(((h+coff)%3+3)%3==0)columns(av[3]);}}
       float r=0,p=0;for(int j=20;j<NY-20;j++)for(int i=20;i<NX-20;i++){r+=rain[j][i];p+=ps[j][i];}r/=(NX-40)*(NY-40);p/=(NX-40)*(NY-40);if(h%6==0||h==1){printf("%+d h: fastest rise %.2f layers a step, %ld columns calmed, %ld cells tamed\n",h,cmx,ncalm,ntame);cmx=ncalm=0;ntame=0;printf("%+d h: mean pressure %.1f mb, rain %.2f mm; cpu s: slow %.1f fast %.1f tracers %.1f radiation %.1f physics %.1f all %.1f\n",h,p/100,r,tm_[0],tm_[1],tm_[2],tm_[3],tm_[4],cpu());fflush(stdout);}}
+    if(lab&&n%(int)(300/dt)==0){float hi=0,lo=0,q=0,rm=0;double cov=0;int J=0,I=0,K=0;for(int j=6;j<NY-6;j++)for(int i=6;i<NX-6;i++){rm=MAX(rm,rain[j][i]);cov+=rain[j][i];for(int k=1;k<L;k++){float P=ps[j][i],p=A[k]+B[k]*P,wv=nh?w[j][k][i]:-Fz[j][k][i]/dt*R*.5f*(th[j][k][i]+th[j][k-1][i])*powf(p*1e-5f,KAP)/p/GR;if(wv>hi){hi=wv;J=j;I=i;K=k;}lo=MIN(lo,wv);if(nh)q=MAX(q,fabsf(qn[j][k][i]));}}
+      printf("%3.0f min up %.1f (row %d col %d layer %d) down %.1f m/s, extra pressure %.1f mb, rain at most %.1f mm, all %.3f km3 calmed %ld\n",n*dt/60,hi,J,I,K,lo,q/100,rm,cov*DX*DX*1e-12,ncalm);fflush(stdout);if(getenv("LABW")&&n==(int)(atof(getenv("LABT"))*60/dt)){FILE*f=fopen(getenv("LABW"),"wb");FK{for(int j=0;j<NY;j++)for(int i=0;i<NX;i++){float P=ps[j][i],p=A[k]+B[k]*P;W2[j][k][i]=nh?w[j][k][i]:k?-Fz[j][k][i]/dt*R*.5f*(th[j][k][i]+th[j][k-1][i])*powf(p*1e-5f,KAP)/p/GR:0;}}fwrite(W2,sizeof(A3),1,f);fwrite(qr,sizeof(A3),1,f);fwrite(th,sizeof(A3),1,f);fwrite(rain,sizeof(A2),1,f);fclose(f);}}
+    if(sto_&&n%MAX((int)(60/dt+.5),1)==0)storms(n);
     if(n==n1||(getenv("NMAX")&&n==atoi(getenv("NMAX")))){printf("cpu s: slow %.1f fast %.1f tracers %.1f radiation %.1f physics %.1f all %.1f\n",tm_[0],tm_[1],tm_[2],tm_[3],tm_[4],cpu());break;}step(n);if(own&&n==2&&hs<=0){ /* a kept state: the reports of its hour are compared after three steps, once temperature and wind at the height of the stations are worked out again; before that they stand for the air 60 feet up */ int h=(int)floor(hs+.5),any=0;for(int q=0;q<nob;q++)any|=fabsf(ob[q].h-h)<.01f;if(any){assim(h,nf);incstat();left=nf;}if(getenv("SAVEFED")){char b[1500],*q;strncpy(b,getenv("SAVEFED"),1499);b[1499]=0;for(q=strtok(b,",");q;q=strtok(0,",")){char*e=strchr(q,'=');if(e&&atoi(q)==h)keepfed(e+1,left);}}}if(left){feed();left--;}relax(tnow+dt/3600);if(n%20==0&&bad(tnow))return 3;}
   printf("OK\n");return 0;}
