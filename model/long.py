@@ -41,7 +41,7 @@ def member(i):
     q=st['q']
     for k in range(int(I)):q=q+a[k]*z['i%d_q'%k]
     st['q']=np.clip(q,.3*st['q'],1.7*st['q']+1e-7);st=oc.regrid(st);m=learn.Memory(json.load(open(W+'out/state.json'))['learn']);b0=float(z['b0']);H0=dt.datetime(1970,1,1);d=H0+dt.timedelta(hours=b0);eh=(d-d.replace(month=1,day=1,hour=0)).total_seconds()/3600
-    r=np.random.default_rng(int(b0)*100+50+i);w=lambda c,s,n:'%.5g'%(float(os.environ.get(n) or c)*float(np.exp(np.clip(r.normal(0,s),-2*s,2*s))));env={} if i==0 else {'TCV':w(6170,.3,'TCV'),'LAM2':w(132,.2,'LAM2'),'ENT':w(1.1e-4,.3,'ENT'),'CHS':w(1.188,.08,'CHS'),'CGR':w(3.43,.2,'CGR'),'LWC':w(.65,.2,'LWC')}
+    r=np.random.default_rng(int(b0)*100+50+i);w=lambda c,s,n:'%.5g'%(float(os.environ.get(n) or c)*float(np.exp(np.clip(r.normal(0,s),-2*s,2*s))));env={} if i==0 else {'TCV':w(6170,.3,'TCV'),'LAM2':w(132,.2,'LAM2'),'ENT':w(1.1e-4,.3,'ENT'),'CHS':w(.90,.08,'CHS'),'CGR':w(3.43,.2,'CGR'),'LWC':w(.65,.2,'LWC')}
     o=go(oc,st,oc.TCL,int(z['h']),END,'le%d'%i,env,eh=eh);np.savez(D+'ens%d.npz'%i,**{k:v.astype(np.float32) for k,v in o.items()})
 def ens(): # two at a time, one core each
     todo=list(range(NM));run={};ok=0;t=time.time();lim=float(os.environ.get('ENSMAX',2400))

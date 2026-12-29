@@ -18,6 +18,18 @@ def save_alaska(f,TH,L): # as small numbers: pressure in tens of pascals, moistu
     o={}
     for n,a in enumerate(f['columns']):a=a.astype(np.float32).copy();a[0]/=10;a[5+3*L:]=np.log(np.maximum(a[5+3*L:],1e-8));o['c%d'%n]=a.astype(np.float16)
     np.savez(W+'ak_cols.npz',TH=TH,n=len(o),z=f['z'][::2,::2].astype(np.float32),**o)
+def rapid48(T0,now,log=print,share=(.35,.2),waits=(240,1200)): # for the world run: the 48 hours at 3 miles of the Rapid run of the hour before, fetched when the forecast gets there. The first day is there from the start, the second comes about 20 minutes later
+    import us,rapid;T=int(os.environ.get('T48') or rapid.before(now));P={};X=set()
+    def g(h,s):
+        t=T0+h;k=1 if t<=T+25 else 2
+        if t<=T-2 or t>T+48 or k in X:return None
+        if k not in P:
+            P.clear() # the first day is not needed any more
+            if not rapid.take(k,T,wait=waits[k-1],log=log,every=30):X.add(k);return None
+            P[k]=rapid.day_pictures(us,kind='day' if k==1 else 'day2');log('guidance from the 3-mile maps of',rapid.iso(T),'day',k,'at hours',' '.join(str(x-T0) for x in sorted(P[k])),flush=True)
+        if t not in P[k]:return None
+        a=us.into(s,P[k][t](),share=share[k-1],log=lambda *x:t%12==0 and log('hour %d'%h,*x,flush=True));return {**{n:a[n]-s[n] for n in('u','v','T','q')},'lnps':s['lnps']*0,'ts':s['ts']*0}
+    return g
 def guide(T0,share=.35,log=print,use='ra'): # T0: hour since 1970 of the run's map number 0. -> (function, last hour with something to say)
     S=[]
     for k,fn in(('r',rapid_pics),('a',alaska_pics)):

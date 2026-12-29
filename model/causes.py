@@ -15,7 +15,7 @@ K=[
 ('clear_sun','SWD',1.0004,.04,(-2,.9),-1,'how much sun reaches the ground','too much sun reached the ground','too little sun reached the ground'),
 ('sun_in_air','SWV',1.7,.2,(-2,2),1,'how much sun the air itself takes up','the air took up too much sun','the air took up too little sun'),
 ('ground_exchange','CZIL',0.054575,.8,(-2,2),1,'heat passing between land and air','land and air traded heat too fast','land and air traded heat too slowly'),
-('sea_exchange','CHS',1.188,.15,(-2,2),1,'heat and moisture from the sea','the sea gave off too much heat and moisture','the sea gave off too little heat and moisture'),
+('sea_exchange','CHS',0.90,.12,(-2,2),1,'heat and moisture from the sea','the sea gave off too much heat and moisture','the sea gave off too little heat and moisture'),
 ('sea_drag','CHK',0.0098252,.35,(-.8,2),1,'how waves slow the wind','waves slowed the wind too much','waves slowed the wind too little'),
 ('ground_drag','Z0F',1.5865,.5,(-2,1.5),1,'how rough the land is','land slowed the wind too much, so storms filled too fast','land slowed the wind too little'),
 ('plants','RS',1.2258,.4,(-2,2),1,'how tightly plants hold their water','plants held on to too much water','plants gave off too much water'),

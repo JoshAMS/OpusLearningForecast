@@ -205,7 +205,7 @@ def main():
     # ---- forecast, with what the observations have taught the physics so far ----
     mem.runs+=1;taught=mem.phys['n']>=4;TC=mem.climate(TCL) if taught else TCL
     if cnt['balloons']>100 and TH-old['h']<=40:mem.physnote(inct)
-    U6=PART in('us','alaska');H1=45 if U6 else B0+108-TH-3;tf=time.time();import pickle,gc
+    U6=PART in('us','alaska');H1=57 if PART=='us' and not os.environ.get('SHORT') else 45 if U6 else B0+108-TH-3;tf=time.time();import pickle,gc
     pk=oc.Shelf('an');pk['a']=an;pk['i']={'x':inct}
     if taught and PART=='world' and TH%12==3:pk['c']=C;pk['n']=inc # for the test without the lesson, after the big run
     C=dict(C);inc=dict(inc);an=inct=bg=None;SND=HUM=None;da.SAT.clear() if 0 else None;gc.collect();rss=lambda:int(open('/proc/self/statm').read().split()[1])//256;m0=rss();__import__('ctypes').CDLL('libc.so.6').malloc_trim(0);say('memory before the big run',m0,rss(),'MB')
@@ -214,7 +214,12 @@ def main():
         return
     # # out of the way of the big run
     if os.environ.get('COARSE') or PART!='world':run(C,TC,EH(t),4.5+H1,'fc',3,inc=inc,off=4.5)
-    else:oc.run_hi(C,np.asarray(TC,np.float32),EH(t),4.5+H1,'fc',3,inc=inc,off=4.5,free=True)
+    else:
+        GU={}
+        if not os.environ.get('NOGUIDE') and __import__('rapid').LIVE48:
+            try:import guide;GU=dict(guide=guide.rapid48(TH+3,NOW,log=lambda *a,**k:say(*a)),gh=45)
+            except Exception as e:warn.append('no guidance by the 3-mile maps: '+repr(e)[:160])
+        oc.run_hi(C,np.asarray(TC,np.float32),EH(t),4.5+H1,'fc',3,inc=inc,off=4.5,free=True,**GU)
     C=inc=None;an=pk['a'];inct=pk['i']['x'];fr=lambda k:load(W+'fc_%03d.bin'%(B0+(k-2)*6-TH-3)) if k>2 else (snap.get(B0-12+6*k) or snap[min(snap)] if snap else an) if k<2 else snap.get(B0) or an # one at a time: all together would need 2 GB
     for k in(10,20) if not U6 else (0,):
         x=fr(k) if not U6 else load(W+'fc_045.bin');assert np.isfinite(x['T']).all() and np.hypot(x['u'],x['v']).max()<170,'forecast ran away'
@@ -296,7 +301,7 @@ def main():
                         while len(s.last)>1:s.last.pop(next(iter(s.last)))
                         s.last[h]=snap[TH+h] if h<=0 else fl(load(W+'fc_%03d.bin'%(h-3)))
                     return s.last[h]
-            snap[TH]=fl(an);ST=Lazy({h:0 for h in range(-6,49,3) if h>0 or TH+h in snap});old_=C=x=nx=None
+            snap[TH]=fl(an);ST=Lazy({h:0 for h in range(-6,61,3) if TH+h in snap or h>0 and os.path.exists(W+'fc_%03d.bin'%(h-3))});old_=C=x=nx=None
             E={};SM=None
             if not os.environ.get('NOSMOKE'):
                 try:
@@ -310,11 +315,16 @@ def main():
             try: # OLF-Rapid has worked out the first day at 3 miles: only the second day is left
                 import rapid;E2={}
                 if E.get('SMOKE') and F_ is not None:fires.write(W+'smoke2.dat',F_,us,None,TH,lambda *a:None);E2={'SMOKE':W+'smoke2.dat'}
+                try: # the run of the hour before goes on to 48 hours and hands both days on when it is through, at about 20 to 25 minutes past this run's start
+                    if rapid.LIVE48 and not os.environ.get('NOLATE'):
+                        T48=int(os.environ.get('T48') or rapid.before(NOW));wt_=float(os.environ.get('LATE',3300))-(time.time()-t0)
+                        if rapid.take(2,T48,wait=max(0,wt_),log=say) and rapid.take(1,T48,wait=30,log=say):[os.replace(W+'rends_%s.json'%a,W+'rend_%s.json'%a) if not os.path.exists(W+'rend_%s.json'%a) or json.load(open(W+'rend_%s.json'%a))['T']!=T48 else None for a in 'wme']
+                except Exception as e:warn.append('the 48 hours of Rapid were not fetched: '+repr(e)[:160])
                 f=rapid.long_us(us,ST,TH,CD,say,hours=int(os.environ.get('USH',48)),env=E2)
                 if os.path.exists(W+'smoke_now.raw') and not os.environ.get('NOSMOKE'):SM=W+'smoke_now.raw'
             except Exception as e:f=None;warn.append('the first day is not from Rapid, all 48 hours at 6 miles: '+repr(e)[:260]);say('NOTE',warn[-1])
             if f is None:f=us.run(ST,TH,[MT,tab],hours=int(os.environ.get('USH',48)),balloons=bal,cache=CD,log=say,env=E)
-            try:say('edges for the next Rapid runs %d KB'%(rapid.edges(type('Q',(dict,),{'__getitem__':lambda q,h:ST[h]})({h:0 for h in range(-3,40,3) if h in dict.keys(ST)}),TH,OUT+'edges.json',NOW.strftime('%Y-%m-%dT%H:%M:%SZ'))//1024))
+            try:say('edges for the next Rapid runs %d KB'%(rapid.edges(type('Q',(dict,),{'__getitem__':lambda q,h:ST[h]})({h:0 for h in range(-3,58,3) if h in dict.keys(ST)}),TH,OUT+'edges.json',NOW.strftime('%Y-%m-%dT%H:%M:%SZ'))//1024))
             except Exception as e:warn.append('NOTE no edges for Rapid: '+repr(e)[:160])
             if SM and os.path.exists(SM):
                 try:json.dump(fires.pack(SM,TH,us),open(OUT+'smoke.json','w'));os.remove(SM);say('smoke: highest near the ground now %.0f, in 24 hours %.0f; kept for the next run %d KB'%(f['smoke'][0].max(),f['smoke'][min(24,len(f['smoke'])-1)].max(),os.path.getsize(OUT+'smoke.json')//1024))
