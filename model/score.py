@@ -51,6 +51,9 @@ def types(P,t,q): # which kinds of weather the stations see at this hour, and th
     B=lambda a,b,c,d:(P.la>a)&(P.la<b)&(P.lo>c)&(P.lo<d);m=lambda x,k:float(np.nanmean(x[k])) if np.isfinite(x[k]).sum()>=3 else np.nan;low=P.el<450;o={}
     w,west,sea=B(33.8,38.2,-82.6,-77.6)&low,B(33.8,38.2,-91,-84.4)&low,B(33.5,38.5,-77.4,-74.5)&low
     if m(t,w)<min(m(t,west),m(t,sea))-1.5 and m(q,w)>(m(q,west)+m(q,sea))/2+1 and m(t,w)<14:o['damming']=w
+    # cold air against the east side of the Rockies: the high plains are normally 7 to 10 C warmer than the towns a kilometre higher in the mountains. When shallow Canadian or upslope air fills the slope, most of that is gone
+    f,h=B(36.5,44,-105.4,-101.5)&(P.el>900)&(P.el<1950),B(36.5,44,-109,-105.3)&(P.el>1950)&(P.el<3400)
+    if m(t,f)<m(t,h)+3.5:o['rockies']=f
     c=B(33,46.5,-80,-64);x=q[c&np.isfinite(q)]
     if len(x)>=6 and np.sort(x)[:3].mean()<1000:o['coastal']=c
     lk=B(41.3,48,-89,-75)
