@@ -33,20 +33,26 @@ def energy(c,A,B): # c: [5+4L,y,x] -> most unstable CAPE and its lid (J/kg), win
             m=pp*np.exp(lp*(_+.5)/3);w=qs(t,m);g=(287.04*t/1004.6+2.5e6*w/1004.6)/(1+2.5e6**2*w/(1004.6*461.5*t*t));t=np.where(on&sat,t+g*lp/3,t)
         t=np.where(on&~sat,t2,t);qq=np.where(sat,qs(t,p[k]),h);bu=287.04*(t*(1+.608*qq)-T[k]*(1+.608*q[k]))*np.where(on,-lp,0);cape+=np.maximum(bu,0);cin+=np.where(cape<30,np.maximum(-bu,0),0);pp=np.where(on,p[k],pp)
     at=lambda a,zz:np.take_along_axis(a,np.abs(z-zz).argmin(0)[None],0)[0];return cape,cin,np.hypot(at(u,6000)-u[-1],at(v,6000)-v[-1])
-def lightning(now,cache): # flashes of the last 30 minutes, GOES-East and West -> latitudes, longitudes
+def lightning(now,cache,mins=35,times=False): # flashes of the last 30 minutes (or mins), GOES-East and West -> latitudes, longitudes (and minutes before now)
     import urllib.request,re,concurrent.futures as cf,netCDF4 as nc
-    rd=lambda u:urllib.request.urlopen(u,timeout=40).read();la,lo=[],[]
+    rd=lambda u:urllib.request.urlopen(u,timeout=40).read();la,lo,ti=[],[],[]
     for sat,west in(('noaa-goes19',0),('noaa-goes18',1)):
         K=[]
-        for h in(1,0):
+        for h in range(int(mins//60)+1,-1,-1):
             t=now-dt.timedelta(hours=h)
             for k in re.findall('<Key>([^<]*)',rd('https://%s.s3.amazonaws.com/?list-type=2&prefix=%s'%(sat,t.strftime('GLM-L2-LCFA/%Y/%j/%H/'))).decode()):
                 s=k.split('_s')[1];q=dt.datetime.strptime(s[:11],'%Y%j%H%M')
-                if 0<=(now-q).total_seconds()<=2100:K.append('https://%s.s3.amazonaws.com/'%sat+k)
-        with cf.ThreadPoolExecutor(12) as e:B=list(e.map(rd,K[::2])) # every other file of 20 seconds is enough
-        for b in B:
-            fn=W+'glm.nc';open(fn,'wb').write(b);d=nc.Dataset(fn);a,o,k=[np.array(d['flash_'+n][:]) for n in('lat','lon','quality_flag')];d.close();k=(k==0)&(a>22)&(a<51)&(o>-128)&(o<-65)&((o<-105) if west else (o>=-105));la+=a[k].tolist();lo+=o[k].tolist()
-    return np.array(la),np.array(lo)
+                if 0<=(now-q).total_seconds()<=mins*60:K.append(('https://%s.s3.amazonaws.com/'%sat+k,(now-q).total_seconds()/60))
+        K=K[::2] # every other file of 20 seconds is enough
+        with cf.ThreadPoolExecutor(12) as e:B=list(e.map(lambda k:rd(k[0]),K))
+        for b,(_,m) in zip(B,K):
+            fn=W+'glm.nc';open(fn,'wb').write(b);d=nc.Dataset(fn);a,o,k=[np.array(d['flash_'+n][:]) for n in('lat','lon','quality_flag')];d.close();k=(k==0)&(a>22)&(a<51)&(o>-128)&(o<-65)&((o<-105) if west else (o>=-105));la+=a[k].tolist();lo+=o[k].tolist();ti+=[m]*int(k.sum())
+    return (np.array(la),np.array(lo),np.array(ti)) if times else (np.array(la),np.array(lo))
+def strikes(us,S,T,now,path): # maps of the lightning from the first hour of the run until now, a quarter of an hour each, for the model to start its storms by -> how many flashes
+    hn=(now-H0).total_seconds()/3600-T;n=int(np.floor((hn-S)*4+.35));a,o,m=lightning(now,W+'dl',(hn-S)*60+1,True);k=np.floor((hn-m/60-S)*4).astype(int) if len(m) else np.zeros(0,int);y,x=us.ll2ij(us.LA,us.LO);M=np.zeros((max(n,1),us.NY,us.NX),np.float32)
+    g=np.zeros((max(n,1),310,640),np.float32);q=(k>=0)&(k<n);np.add.at(g,(k[q],((a[q]-21)*10).astype(int),((o[q]+128.5)*10).astype(int)),2.) if q.any() else None;Y,X=((us.LA-21.05)*10).astype(np.float32),((us.LO+128.45)*10).astype(np.float32)
+    for i in range(n):M[i]=cv2.remap(cv2.GaussianBlur(g[i],(0,0),.6),X,Y,cv2.INTER_LINEAR)
+    open(path,'wb').write(np.array([max(n,1),S,.25],'<f4').tobytes()+M.astype('<f4').tobytes());return float((M>.15).sum()),n
 SPCU='https://www.spc.noaa.gov/products/outlook/day1otlk_%s.nolyr.geojson'
 def spc(url=None): # today's outlook of the Storm Prediction Center: [(weight, rings)] ; [] if it cannot be reached. Chance of tornadoes counts three times, areas with a chance of very strong ones (CIG) more. Thunder alone counts little: how bad matters more than how many
     import urllib.request
@@ -61,12 +67,12 @@ def spc(url=None): # today's outlook of the Storm Prediction Center: [(weight, r
                 except ValueError:v=0
             o+=[(v,k,[np.array(r) for r in p]) for p in P if v]
     return o
-def pick(now,D=None): # -> where the box goes and why; None on a quiet hour
+def pick(now,D=None): # -> where the box goes and why; None on a quiet hour. Little energy under strong winds counts too (lo_): the small surprise tornadoes of the cool season, as on Dec 10, 2026 in North Carolina
     from scipy.ndimage import gaussian_filter,median_filter
     D=D or days();A,B=np.array(levels());T=int((now-H0).total_seconds()/3600-.4);ny,nx=D['col'].shape[-2:];J,I=np.mgrid[:ny,:nx];J3,I3=(J-20)*4+.5,(I-34)*4+.5;la,lo=ll3(J3,I3);S=np.zeros((ny,nx));top=dict(cape=0,shear=0);R=np.stack([cv2.resize(x,(nx,ny),interpolation=cv2.INTER_AREA) for x in D['dr']]);n=0
     for m,h in enumerate(D['H3']):
         if h<T-1 or h>T+HRS+1:continue
-        e,lid,sh=energy(D['col'][m].astype(np.float64),A,B);e=median_filter(e,3);k=[i for i,q in enumerate(D['H']) if abs(q-h)<=1 or q==h+2];r=gaussian_filter(np.max(R[k],0),1.);en=np.clip((e-100)/700,0,1)*np.clip(1.3-lid/120,0,1);W_=np.clip((sh-9)/12,0,1.4);SH_=np.maximum(SH_,W_) if n else W_;s=en*(.2+.8*W_)*(.12+np.clip(r/1.5,0,1));s=np.where((D['wc']>.5),s,0);S+=s;n+=1
+        e,lid,sh=energy(D['col'][m].astype(np.float64),A,B);e=median_filter(e,3);k=[i for i,q in enumerate(D['H']) if abs(q-h)<=1 or q==h+2];r=gaussian_filter(np.max(R[k],0),1.);lo_=.3*np.clip(e/150,0,1)*np.clip((sh-16)/10,0,1)*np.clip((D['col'][m][5+4*L-1]*1e3-4)/2,0,1);en=np.maximum(np.clip((e-100)/700,0,1),lo_)*np.clip(1.3-lid/120,0,1);W_=np.clip((sh-9)/12,0,1.4);SH_=np.maximum(SH_,W_) if n else W_;s=en*(.2+.8*W_)*(.12+np.clip(r/1.5,0,1));s=np.where((D['wc']>.5),s,0);S+=s;n+=1
         x=s>.15
         if x.any():top['cape']=max(top['cape'],float(np.percentile(e[x],90)));top['shear']=max(top['shear'],float(np.percentile(sh[x],90)))
     S/=max(n,1);own=S.copy();F=0;why=['its own forecast']
@@ -80,7 +86,7 @@ def pick(now,D=None): # -> where the box goes and why; None on a quiet hour
         z=np.max([Zk[k]*C.get(k,1) for k in Zk],0) if Zk else np.zeros((ny,nx));z=np.minimum(z*1.3,1);S=S+z*(.6+np.clip(own*4,0,.6));why+=['the SPC outlook'] if P else []
     except Exception as e:say('NOTE the outlook of the Storm Prediction Center could not be read:',repr(e)[:90])
     # land first: storms far out at sea matter less
-    S=S*np.where(own_land(la,lo),1,.35);w=NB*DXB/19312.;G=gaussian_filter(S,w*.24,mode='constant');b=w/2;v=(J3>NB*DXB/9656+8)&(J3<631-NB*DXB/9656)&(I3>NB*DXB/9656+8)&(I3<999-NB*DXB/9656);G=np.where(v,G,0);k=np.unravel_index(G.argmax(),G.shape)
+    S=S*np.where(own_land(la,lo),1,.08);w=NB*DXB/19312.;G=gaussian_filter(S,w*.24,mode='constant');b=w/2;v=(J3>NB*DXB/9656+8)&(J3<631-NB*DXB/9656)&(I3>NB*DXB/9656+8)&(I3<999-NB*DXB/9656);G=np.where(v,G,0);k=np.unravel_index(G.argmax(),G.shape)
     jj,ii=k;y0,y1,x0,x1=int(jj-b),int(jj+b),int(ii-b),int(ii+b);inside=S[max(y0,0):y1,max(x0,0):x1];sc=float(inside.sum()*19.3**2/1000) # thousands of km2, weighted
     out=dict(T=T,la=round(float(la[k]),2),lo=round(float(lo[k]),2),score=round(sc,1),share=round(float(inside.sum()/max(S.sum(),1e-6)),2),flashes=F,cape=round(top['cape']),shear=round(top['shear'],1),why=why,go=bool(sc>=float(os.environ.get('SCOREMIN','12'))));return out,S
 _ld={}
@@ -159,6 +165,9 @@ def main():
         time.sleep(45)
     env=dict(NH='1',CU='0',STORM=W+'storm.raw',COLS='4',**({} if os.environ.get('NOSUP') else {'PSAVE':'%g,%g,%g,%s'%(*SUPT,SUPDT,W+'parent.raw')}));h=begin(us,W+'init.raw');S=int(h-T);say('box %d x %d cells of %.2f miles around %.1fN %.1fW, first state from Rapid at %s, start of the forecast %s, %.0f s'%(NB,NB,DXB/1609.34,o['la'],-o['lo'],iso(h),iso(T),time.time()-t0))
     if not -4<=S<=0:raise RuntimeError('the state of Rapid is from the wrong hour: %d'%S)
+    if not os.environ.get('NOLIT'):
+        try:c_,n_=strikes(us,S,T,now,W+'lit.raw');env['LIT']=W+'lit.raw';say('lightning until now: %d quarters of an hour, %d cells'%(n_,c_))
+        except Exception as e:say('NOTE no lightning to start storms by:',repr(e)[:160])
     env['INIT']=W+'init.raw';d=float(os.environ.get('DTB','20'));f=None
     for k in range(2):
         f=us.run(E,T,[MT],hours=HRS,cache=CD,log=say,env=env,start=S,nudge=True,radar=True,dt_=d*(1 if k==0 else .6))
@@ -167,18 +176,23 @@ def main():
     n,m=export(us,f,W+'storm.raw',T,made,o,W+'out/box.json');say('STRONGEST',json.dumps(m));go=False
     if os.path.exists(W+'parent.raw') and not f['stopped']:
         try:
-            j,i,q,x=turning(W+'storm.raw',NB);go=q>=SUPMIN;say('%s turning storms between hour %d and %d: amount %.1f (needs %g), strongest %.0f'%('SUPER GO' if go else 'NO SUPER BOX',*SUPT,q,SUPMIN,x));json.dump(dict(T=T,nb=NB,made=made,boxc=os.environ['BOXC'],dx=DXB,j=j,i=i,sum=q,peak=x,o=o),open(W+'super.json','w'))
+            j,i,q,x,wk=turning(W+'storm.raw',NB);go=q>=SUPMIN;say('%s %sturning storms between hour %d and %d: amount %.1f (needs %g), strongest %.0f'%('SUPER GO' if go else 'NO SUPER BOX','weakly ' if wk else '',*SUPT,q,SUPMIN,x));json.dump(dict(T=T,nb=NB,made=made,boxc=os.environ['BOXC'],dx=DXB,j=j,i=i,sum=q,peak=x,weak=wk,o=o),open(W+'super.json','w'))
         except Exception as e:say('NOTE no place for the super box:',repr(e)[:200])
-    [os.remove(W+x) for x in('init.raw','storm.raw')+(() if go else ('parent.raw',)) if os.path.exists(W+x)];say('READY TO SAVE %.0f s'%(time.time()-t0),iso(T),'to +%d h, %d KB'%(HRS,n//1024),'stopped at %s'%f['stopped'] if f['stopped'] else '')
+    [os.remove(W+x) for x in('init.raw','storm.raw','lit.raw')+(() if go else ('parent.raw',)) if os.path.exists(W+x)];say('READY TO SAVE %.0f s'%(time.time()-t0),iso(T),'to +%d h, %d KB'%(HRS,n//1024),'stopped at %s'%f['stopped'] if f['stopped'] else '')
 # ---- the super storm box: cells of half a mile for two hours over the strongest turning that the storm box shows ----
 SUPT=(2,4);SUPDT=.25;SUPN=int(os.environ.get('SUPN','480'));SUPMIN=float(os.environ.get('SUPMIN','15'))
-def turning(raw,nb,t0=SUPT[0],t1=SUPT[1]): # -> row, column of the strongest turning of that span, how much of it there is, its peak (m2/s2)
+def turning(raw,nb,t0=SUPT[0],t1=SUPT[1]): # -> row, column of the strongest turning of that span, how much of it there is, its peak (m2/s2), and whether it is only weak turning: small, low storms under strong winds, which can bring surprise tornadoes too
     from scipy.ndimage import gaussian_filter,uniform_filter,maximum_filter
-    a=np.memmap(raw,'<f4','r').reshape(-1,1+8*nb*nb);S=np.zeros((nb,nb),np.float32);top=S.copy()
+    a=np.memmap(raw,'<f4','r').reshape(-1,1+8*nb*nb);top=np.zeros((2,nb,nb),np.float32)
     for x in a:
         if t0<x[0]<=t1+.01:
-            f=x[1:].reshape(8,nb,nb);r=np.where((f[1]>=40)&(f[2]>=8),np.abs(f[3]),0);r[:16]=r[-16:]=0;r[:,:16]=r[:,-16:]=0;top=np.maximum(top,r)
-    S=np.clip(maximum_filter(top,3)-75,0,250)/75;n=SUPN//3;w=uniform_filter(S,n-24,mode='constant');h=n//2+6;w+=1e-3*gaussian_filter(S,15,mode='constant');w[:h]=w[-h:]=-1;w[:,:h]=w[:,-h:]=-1;j,i=np.unravel_index(w.argmax(),w.shape);c=np.s_[j-n//2:j+n//2,i-n//2:i+n//2];return int(j),int(i),float(S[c].sum()),float(top[c].max())
+            f=x[1:].reshape(8,nb,nb);u=np.abs(f[3])
+            for m,k in((0,(f[1]>=40)&(f[2]>=8)),(1,(f[1]>=35)&(f[2]>=1.5))):r=np.where(k,u,0);r[:16]=r[-16:]=0;r[:,:16]=r[:,-16:]=0;top[m]=np.maximum(top[m],r)
+    n=SUPN//3;h=n//2+6
+    for m,(lo,top_) in enumerate(((75,250),(5,30))):
+        S=np.clip(maximum_filter(top[m],3)-lo,0,top_)/(75 if m==0 else 7.5);w=uniform_filter(S,n-24,mode='constant');w+=1e-3*gaussian_filter(S,15,mode='constant');w[:h]=w[-h:]=-1;w[:,:h]=w[:,-h:]=-1;j,i=np.unravel_index(w.argmax(),w.shape);c=np.s_[j-n//2:j+n//2,i-n//2:i+n//2];q,x=float(S[c].sum()),float(top[m][c].max())
+        if q>=SUPMIN:break
+    return int(j),int(i),q,x,m==1
 def nest(par,nb,j0,i0,zp,path): # the states of the storm box, cut out for the super box
     n=SUPN//3+9;a=slice(j0-4,j0-4+n),slice(i0-4,i0-4+n);b=nb*nb*4;full,few=4+(6+10*L)*b,4+(1+4*L)*b;m=1+(os.path.getsize(par)-full)//few;tt=[]
     with open(par,'rb') as f,open(path,'wb') as o:
@@ -194,7 +208,7 @@ def sup(): # after "run": reads what that one left behind
     os.environ.update(BOXN=str(SUPN),BOXDX=str(K['dx']/3),BOXSUB='%d,%d,%d'%(j0,i0,nb));sys.modules.pop('us');import us;assert abs(us.LA[SUPN//2+1,SUPN//2+1]-la)<.01 and abs(us.LO[SUPN//2+1,SUPN//2+1]-lo)<.01
     say('super box %d x %d cells of %.2f miles around %.1fN %.1fW, %s to %s'%(SUPN,SUPN,us.DX/1609.34,la,-lo,iso(T+tt[0]),iso(T+tt[-1])));E=world(days(),T) if not K.get('test') else K['test'];d=float(os.environ.get('DTS','6.6666667'))
     env=dict(NH='1',CU='0',STORM=W+'super.raw',STOEV='300',LLV='1',COLS='4',NEST=W+'nest.raw');f=us.run(E,T,{},hours=SUPT[1],cache=CD,log=say,env=env,start=SUPT[0],nudge=False,radar=False,dt_=d)
-    n,m=export(us,f,W+'super.raw',T,made,dict(o,la=round(la,2),lo=round(lo,2),turn=round(K['peak']),amount=round(K['sum'],1)),W+'out/super.json',t0=SUPT[0]);say('STRONGEST',json.dumps(m));[os.remove(W+x) for x in('nest.raw','super.raw','super.json') if os.path.exists(W+x)];say('READY TO SAVE THE SUPER BOX %.0f s'%(time.time()-t0),iso(T+SUPT[0]),'to',iso(T+SUPT[1]),'%d KB'%(n//1024),'stopped at %s'%f['stopped'] if f['stopped'] else '')
+    n,m=export(us,f,W+'super.raw',T,made,dict(o,la=round(la,2),lo=round(lo,2),turn=round(K['peak']),weak=K.get('weak',False),amount=round(K['sum'],1)),W+'out/super.json',t0=SUPT[0]);say('STRONGEST',json.dumps(m));[os.remove(W+x) for x in('nest.raw','super.raw','super.json') if os.path.exists(W+x)];say('READY TO SAVE THE SUPER BOX %.0f s'%(time.time()-t0),iso(T+SUPT[0]),'to',iso(T+SUPT[1]),'%d KB'%(n//1024),'stopped at %s'%f['stopped'] if f['stopped'] else '')
 def writes(fn,sup=False): # fn: saved answer of db_list on the page's collection "us". Prints the files arguments for db_write_files: the pieces first, the record that names them last. On a quiet hour only that record. sup: the same for the super box
     U={}
     if fn!='none' and os.path.exists(fn):
