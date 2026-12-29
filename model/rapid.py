@@ -92,6 +92,8 @@ b16=lambda a:base64.b64encode(np.asarray(a).tobytes()).decode();u16=lambda s,t,s
 class Learn:
     def __init__(s,m,L=LEADS):
         s.L=L;s.les=m.get('les') or {};s.g=np.array(m.get('g',[.5]*3));s.gs=m.get('gs') or [[0,0,0]]*3;s.rev=m.get('rev') or [];n=(3,3,8)+RN;s.pend=m.get('pend',[]);s.m=u16(m['m'],np.int16,n)/500. if 'm' in m else np.zeros(n);s.n=u16(m['n'],np.uint8,n).astype(float) if 'n' in m else np.zeros(n);s.trust=np.array(m.get('trust',[.7]*3));s.score=m.get('score',{});s.since=m.get('since');s.checks=m.get('checks',0)
+        try:import rainlearn;s.rain=rainlearn.Rain(m.get('rain')) # how much rain falls, against the radar
+        except Exception:s.rain=None
     def field(s,v,lead,utc,la,lo): # the correction at places: interpolated between regions, weak where little is known
         l=np.asarray(lo,float);tod=((utc+l/15)%24)/3-.5;k0=np.floor(tod).astype(int);w=tod-k0;n,m=s.n[v],s.m[v];al=(n*m).sum((0,1))/(n.sum((0,1))+3);t_=(n*m).sum(0);nt=n.sum(0);al=(t_+4*al)/(nt+4);n,m=n[lc(lead)],m[lc(lead)];c=(n*m+(3 if v==2 else .6)*al)/(n+3);n=n+(nt>0)*.5+(s.n[v].sum((0,1))>0)*.5;from_=cv2.GaussianBlur
         g=np.stack([(lambda a,b:np.where(b>.01,a/np.maximum(b,.01),0)*np.clip(b*3,0,1))(from_((c[t]*(n[t]>0)).astype(np.float32),(0,0),.7),from_((n[t]>0).astype(np.float32),(0,0),.7)) for t in range(8)]);from scipy.ndimage import map_coordinates
@@ -129,7 +131,7 @@ class Learn:
             if n>3:s.g[v]=np.clip(s.g[v]+(.1 if b<a else -.15),0,1)
         s.pend=keep;s.checks+=len(up);return 'LEARN places and hours corrected %d; typical miss without and with what was learned: %s'%(int((s.n>1).sum()),'; '.join(out) or 'not enough yet')
     def add(s,T,la,lo,F,C,**o):s.pend=[p for p in s.pend if p['t0']!=T]+[{'t0':int(T),'la':b16(np.rint(la*100).astype(np.int16)),'lo':b16(np.rint(np.clip(lo,-327,327)*100).astype(np.int16)),'f':b16(np.clip(np.rint(np.nan_to_num(F,nan=-300)*50),-32000,32000).astype(np.int16)),'c':b16(np.clip(np.rint(C*40),-127,127).astype(np.int8)),**o}]
-    def out(s):return {'pend':s.pend[-26:],'m':b16(np.clip(np.rint(s.m*500),-32000,32000).astype(np.int16)),'n':b16(np.clip(np.rint(s.n),0,255).astype(np.uint8)),'trust':[round(float(t),2) for t in s.trust],'score':s.score,'checks':s.checks,'since':s.since,'les':s.les,'g':[round(float(x),2) for x in s.g],'gs':s.gs,**({'rev':s.rev} if s.rev else {})}
+    def out(s):return {'pend':s.pend[-26:],'m':b16(np.clip(np.rint(s.m*500),-32000,32000).astype(np.int16)),'n':b16(np.clip(np.rint(s.n),0,255).astype(np.uint8)),'trust':[round(float(t),2) for t in s.trust],'score':s.score,'checks':s.checks,'since':s.since,'les':s.les,'g':[round(float(x),2) for x in s.g],'gs':s.gs,**({'rev':s.rev} if s.rev else {}),**({'rain':s.rain.out()} if s.rain else {})}
     def lesson(s,T,names): # what the world run has learned about the ground, the snow and calm nights: tried in every other hour; the hours with and without it judge it against each other -> use it now?
         L=s.les;D=[]
         for k,e in L.get('e',{}).items():
@@ -336,6 +338,9 @@ def main():
     if st.get('T')==T and not os.environ.get('AGAIN'):say('NO NEW RUN: hour already done');return
     E=Edges(W+'edges.json',T);mem=Learn(json.load(open(W+'rmem_%s.json'%A)) if os.path.exists(W+'rmem_%s.json'%A) else {'since':iso(T)});say('strip',A,'start of the forecast',iso(T),'edges from',E.o['t0'],'to',max(E))
     HR=min(25,max(E),int(os.environ.get('HRS',25)));assert HR>=3 and min(E)<=0,'edges too old';pend_=list(mem.pend);say(mem.check(MT,T))
+    if mem.rain and not os.environ.get('NORAINL'):
+        try:import radar as rr;say(mem.rain.check(T,lambda h:rr.mrms(H0+dt.timedelta(hours=float(h)),(us.LA,us.LO),(us.NY,us.NX),CD+'/st4')))
+        except Exception as e:say('NOTE rain amounts not compared:',repr(e)[:160])
     try:
         rv=review(pend_,MT[T],T,mem) if T in MT else None # without reports there is nothing to look back on
         if rv:mem.rev=(mem.rev+[rv])[-24:];say('REVIEW',json.dumps(rv))
@@ -397,6 +402,9 @@ def main():
     # what was learned goes into the maps, the second day of the long run goes on with it (second()); the model's own numbers are kept for the next check
     from scipy.ndimage import map_coordinates
     k0=list(f['hours']).index(0);nh=len(f['hours'])-k0;ff={k:f[k][k0:] for k in('T2','RH2','U10','V10','rain','SLP','T850')};ff['rain']=ff['rain']-ff['rain'][:1];ff.update(hours=f['hours'][k0:],z=f['z'])
+    if mem.rain and not os.environ.get('NORAINL'):
+        try:mem.rain.add(T,ff['rain']);q=mem.rain.apply(ff['rain']);say('rain of the first 12 hours %.2f mm, with learned amounts %.2f'%(ff['rain'][min(12,nh-1)].mean(),q[min(12,nh-1)].mean()));ff['rain']=q;f['rain'][k0:]=f['rain'][k0]+q
+        except Exception as e:say('NOTE learned rain amounts not used:',repr(e)[:160])
     own=seam(us)>.5;m=MT[TM];y,x=us.ll2ij(m[:,0],m[:,1]);k=(x>12)&(x<us.NX-13)&(y>12)&(y<us.NY-13)&np.isfinite(m[:,3])&np.isfinite(m[:,2]);k[k]&=own[np.rint(y[k]).astype(int),np.rint(x[k]).astype(int)];m,x,y=m[k],x[k],y[k]
     if len(m)>NPT:q=np.argsort((np.rint(m[:,0]*7919)+np.rint(m[:,1]*104729))%9973)[:NPT];m,x,y=m[q],x[q],y[q]
     pt=lambda a:map_coordinates(np.asarray(a,float),[y,x],order=1);dz=(pt(f['z'])-m[:,2])*.0065;F=np.full((len(LEADS),3,len(m)),np.nan);C=np.zeros_like(F)
@@ -409,7 +417,7 @@ def main():
     s4=lambda a:cv2.resize(a.astype(np.float32),(us.NX,us.NY),interpolation=cv2.INTER_LINEAR);la,lo=us.LA[4::8,4::8],us.LO[4::8,4::8]
     for l in range(nh):
         c=[s4(mem.field(v,max(l,1),(T+l)%24,la,lo))*min(l/2,1) for v in range(3)];t=ff['T2'][l];d=td(t,ff['RH2'][l])+c[1];t=t+c[0];d=np.minimum(d,t);ff['T2'][l]=t;ff['RH2'][l]=np.clip(100*np.exp(17.67*d/(d+243.5)-17.67*t/(t+243.5)),2,100);w=np.hypot(ff['U10'][l],ff['V10'][l]);g=np.clip((w+c[2])/np.maximum(w,.5),.6,1.6);ff['U10'][l]*=g;ff['V10'][l]*=g
-    js(mem.out(),'rmem');js({'area':A,'at':iso(T),'made':made,'rev':mem.rev,'trust':[round(float(x),2) for x in mem.trust],'score':mem.score,'places':int((mem.n>1).sum()),'les':{**{k:x for k,x in mem.les.items() if k!='e'},'set':LS}},'rlearn')
+    js(mem.out(),'rmem');js({'area':A,'at':iso(T),'made':made,'rev':mem.rev,'trust':[round(float(x),2) for x in mem.trust],'score':mem.score,'places':int((mem.n>1).sum()),'les':{**{k:x for k,x in mem.les.items() if k!='e'},'set':LS},**({'rain':{'trust':mem.rain.trust,'e':mem.rain.e,'f':(lambda t:None if t is None else [round(float(v),2) for v in t[::4]])(mem.rain.factor(6))}} if mem.rain else {})},'rlearn')
     if nh>=19 and not f['stopped']:js({'T':T,'h':T+HR,'made':made,'area':A,'at':at,'s':e64('s1.raw',half=True),**({'h2':T+HR-1,'s2':e64('s2.raw',half=True)} if os.path.exists(W+'s2.raw') else {}),'mem':{k:x for k,x in mem.out().items() if k in('m','n','trust')},'les':{k:x for k,x in mem.les.items() if k!='e'}},'rend');say('end state %d KB, first day for the long run %d KB'%(sz('rend_%s.json'%A),dayfile(f,us,T,W+'out/rday_%s.json'%A)//1024)) # f holds the corrected hours too: ff are views of it
     if os.path.exists(W+'smc.raw'):js(keepsmoke(W+'smc.raw',us,T,[h for h in f['hours'] if (h+T)%3==0]),'rsmoke');os.remove(W+'smc.raw');say('smoke near the ground: highest now %.0f, at the end %.0f'%(f['smoke'][k0].max(),f['smoke'][-1].max()))
     n=export(ff,us,us.L,T,made,W+'out/rapid_%s.json'%A);say('maps %d KB, memory %d KB'%(n//1024,sz('rmem_%s.json'%A)))
