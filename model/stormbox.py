@@ -1,7 +1,7 @@
 """OLF Storm Box: a run with cells of 1.5 miles (BOXDX) for the next six hours over the one area of the lower 48 where thunderstorms are most likely, every hour, beside OLF-Rapid.
 Where to look comes from OLF-Rapid's own last run (energy for storms, change of wind with height, rain it expects), from the lightning that GOES sees now and, as a second voice, from the outlook of the
 Storm Prediction Center if it can be reached. None of that goes into the forecast: it starts from Rapid's state of the hour before, takes in the reports and the radar of the last hour, and Rapid is the world around it.
-python3 stormbox.py pick | run | writes FILE. Needs rday_[wme].json and rstate_[wme].json of OLF-RapidCore."""
+python3 stormbox.py pick | run | writes FILE, and after a run that says SUPER GO: super | writes FILE super (cells of half a mile, hours 2 to 4, over the strongest turning). Needs rday_[wme].json and rstate_[wme].json of OLF-RapidCore."""
 import os,sys,json,base64,time,io,types,datetime as dt,numpy as np,cv2
 W=os.path.dirname(os.path.abspath(__file__))+'/';H0=dt.datetime(1970,1,1);DXB=float(os.environ.get('BOXDX','2414'));NB=int(os.environ.get('NBOX','480'));HRS=int(os.environ.get('HRS','6'))
 iso=lambda h:(H0+dt.timedelta(hours=float(h))).strftime('%Y-%m-%dT%H:%M:%SZ');say=lambda *a:print(*a,flush=True);b64d=base64.b64decode
@@ -47,30 +47,37 @@ def lightning(now,cache): # flashes of the last 30 minutes, GOES-East and West -
         for b in B:
             fn=W+'glm.nc';open(fn,'wb').write(b);d=nc.Dataset(fn);a,o,k=[np.array(d['flash_'+n][:]) for n in('lat','lon','quality_flag')];d.close();k=(k==0)&(a>22)&(a<51)&(o>-128)&(o<-65)&((o<-105) if west else (o>=-105));la+=a[k].tolist();lo+=o[k].tolist()
     return np.array(la),np.array(lo)
-def spc(): # today's outlook of the Storm Prediction Center: [(level 1..6, outline)] ; [] if it cannot be reached
+SPCU='https://www.spc.noaa.gov/products/outlook/day1otlk_%s.nolyr.geojson'
+def spc(url=None): # today's outlook of the Storm Prediction Center: [(weight, rings)] ; [] if it cannot be reached. Chance of tornadoes counts three times, areas with a chance of very strong ones (CIG) more. Thunder alone counts little: how bad matters more than how many
     import urllib.request
-    j=json.loads(urllib.request.urlopen('https://www.spc.noaa.gov/products/outlook/day1otlk_cat.nolyr.geojson',timeout=30).read());V={'TSTM':1,'MRGL':2,'SLGT':3,'ENH':4,'MDT':5,'HIGH':6};o=[]
-    for f in j['features']:
-        g=f['geometry'];v=V.get(f['properties'].get('LABEL'),0);P=g['coordinates'] if g['type']=='MultiPolygon' else [g['coordinates']] if g['type']=='Polygon' else []
-        o+=[(v,[np.array(r) for r in p]) for p in P if v]
+    o=[];g_=lambda k:json.loads(urllib.request.urlopen((url or SPCU)%k,timeout=30).read())['features']
+    for k,m in(('cat',0),('torn',3.),('hail',1.),('wind',1.)):
+        for f in g_(k):
+            g=f['geometry'];l=str(f['properties'].get('LABEL'));P=g['coordinates'] if g['type']=='MultiPolygon' else [g['coordinates']] if g['type']=='Polygon' else []
+            if k=='cat':v=.01 if l=='TSTM' else 0
+            elif l[:3]=='CIG' or l[:3]=='SIG':v=-{'1':1.5,'2':2.,'3':3.}.get(l[-1],1.5) # below zero: times this, inside
+            else:
+                try:v=float(l)*m
+                except ValueError:v=0
+            o+=[(v,k,[np.array(r) for r in p]) for p in P if v]
     return o
 def pick(now,D=None): # -> where the box goes and why; None on a quiet hour
     from scipy.ndimage import gaussian_filter,median_filter
     D=D or days();A,B=np.array(levels());T=int((now-H0).total_seconds()/3600-.4);ny,nx=D['col'].shape[-2:];J,I=np.mgrid[:ny,:nx];J3,I3=(J-20)*4+.5,(I-34)*4+.5;la,lo=ll3(J3,I3);S=np.zeros((ny,nx));top=dict(cape=0,shear=0);R=np.stack([cv2.resize(x,(nx,ny),interpolation=cv2.INTER_AREA) for x in D['dr']]);n=0
     for m,h in enumerate(D['H3']):
         if h<T-1 or h>T+HRS+1:continue
-        e,lid,sh=energy(D['col'][m].astype(np.float64),A,B);e=median_filter(e,3);k=[i for i,q in enumerate(D['H']) if abs(q-h)<=1 or q==h+2];r=gaussian_filter(np.max(R[k],0),1.);en=np.clip((e-100)/700,0,1)*np.clip(1.3-lid/120,0,1);s=en*(.35+.65*np.clip((sh-8)/14,0,1.3))*(.12+np.clip(r/1.5,0,1));s=np.where((D['wc']>.5),s,0);S+=s;n+=1
+        e,lid,sh=energy(D['col'][m].astype(np.float64),A,B);e=median_filter(e,3);k=[i for i,q in enumerate(D['H']) if abs(q-h)<=1 or q==h+2];r=gaussian_filter(np.max(R[k],0),1.);en=np.clip((e-100)/700,0,1)*np.clip(1.3-lid/120,0,1);W_=np.clip((sh-9)/12,0,1.4);SH_=np.maximum(SH_,W_) if n else W_;s=en*(.2+.8*W_)*(.12+np.clip(r/1.5,0,1));s=np.where((D['wc']>.5),s,0);S+=s;n+=1
         x=s>.15
         if x.any():top['cape']=max(top['cape'],float(np.percentile(e[x],90)));top['shear']=max(top['shear'],float(np.percentile(sh[x],90)))
     S/=max(n,1);own=S.copy();F=0;why=['its own forecast']
     try:
-        a,o=lightning(now,W+'dl');F=len(a);z=np.zeros((ny,nx));y,x=ij3(a,o);y,x=np.rint((y-.5)/4+20).astype(int),np.rint((x-.5)/4+34).astype(int);k=(y>=0)&(y<ny)&(x>=0)&(x<nx);np.add.at(z,(y[k],x[k]),1);z=gaussian_filter(np.minimum(z,6.),3)*3;S=S+.8*np.clip(z,0,1)*(D['wc']>.5);why+=['lightning now'] if F>20 else []
+        a,o=lightning(now,W+'dl');F=len(a);z=np.zeros((ny,nx));y,x=ij3(a,o);y,x=np.rint((y-.5)/4+20).astype(int),np.rint((x-.5)/4+34).astype(int);k=(y>=0)&(y<ny)&(x>=0)&(x<nx);np.add.at(z,(y[k],x[k]),1);z=gaussian_filter(np.minimum(z,6.),3)*3;S=S+.8*np.clip(z,0,1)*(.2+.8*(gaussian_filter(SH_,1) if n else 1))*(D['wc']>.5);why+=['lightning now'] if F>20 else []
     except Exception as e:say('NOTE no lightning:',repr(e)[:120])
     try:
-        P=spc();z=np.zeros((ny,nx),np.float32)
-        for v,R_ in P:
-            y,x=ij3(R_[0][:,1],R_[0][:,0]);m=np.zeros((ny,nx),np.uint8);cv2.fillPoly(m,[np.stack([(x-.5)/4+34,(y-.5)/4+20],1).round().astype(np.int32)],1);z=np.maximum(z,m*(0,.03,.12,.25,.4,.6,.8)[v])
-        S=S+z*(.4+np.clip(own*4,0,.6));why+=['the SPC outlook'] if P else []
+        P=spc();Zk={};C={}
+        for v,k,R_ in P:
+            y,x=ij3(R_[0][:,1],R_[0][:,0]);m=np.zeros((ny,nx),np.uint8);cv2.fillPoly(m,[np.stack([(x-.5)/4+34,(y-.5)/4+20],1).round().astype(np.int32)],1);q=Zk if v>0 else C;q[k]=np.maximum(q.get(k,np.zeros((ny,nx),np.float32) if v>0 else np.ones((ny,nx),np.float32)),m*abs(v))
+        z=np.max([Zk[k]*C.get(k,1) for k in Zk],0) if Zk else np.zeros((ny,nx));z=np.minimum(z*1.3,1);S=S+z*(.6+np.clip(own*4,0,.6));why+=['the SPC outlook'] if P else []
     except Exception as e:say('NOTE the outlook of the Storm Prediction Center could not be read:',repr(e)[:90])
     # land first: storms far out at sea matter less
     S=S*np.where(own_land(la,lo),1,.35);w=NB*DXB/19312.;G=gaussian_filter(S,w*.24,mode='constant');b=w/2;v=(J3>NB*DXB/9656+8)&(J3<631-NB*DXB/9656)&(I3>NB*DXB/9656+8)&(I3<999-NB*DXB/9656);G=np.where(v,G,0);k=np.unravel_index(G.argmax(),G.shape)
@@ -126,16 +133,16 @@ def begin(us,path): # the box's first state, from what Rapid's three strips had 
         f.write(r.astype('<f4').tobytes());f.write(S.astype('<f4').tobytes());f.write(M.astype('<f4').tobytes())
     return h
 # ---- what the page gets: pictures on a regular map of its own around the box ----
-def export(us,f,raw,T,made,o,path):
+def export(us,f,raw,T,made,o,path,t0=0):
     from scipy.ndimage import map_coordinates
-    la0,la1,lo0,lo1=us.LA.min(),us.LA.max(),us.LO.min(),us.LO.max();q=.0217;H=int((la1-la0)/q);Wd=int((lo1-lo0)*np.cos(np.radians(us.LAT0))/q);H,Wd=H//8*8,Wd//8*8;lon=lo0+(np.arange(Wd)+.5)*(lo1-lo0)/Wd;lat=la1-(np.arange(H)+.5)*(la1-la0)/H;LO,LA=np.meshgrid(lon,lat);J,I=[x.astype(np.float32) for x in us.ll2ij(LA,LO)];g=lambda a:cv2.remap(np.asarray(a,np.float32),I,J,cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)
+    la0,la1,lo0,lo1=us.LA.min(),us.LA.max(),us.LO.min(),us.LO.max();q=.0217*us.DX/2414;H=int((la1-la0)/q);Wd=int((lo1-lo0)*np.cos(np.radians(us.LAT0))/q);H,Wd=H//8*8,Wd//8*8;lon=lo0+(np.arange(Wd)+.5)*(lo1-lo0)/Wd;lat=la1-(np.arange(H)+.5)*(la1-la0)/H;LO,LA=np.meshgrid(lon,lat);J,I=[x.astype(np.float32) for x in us.ll2ij(LA,LO)];g=lambda a:cv2.remap(np.asarray(a,np.float32),I,J,cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)
     A=np.clip((np.minimum(np.minimum(J,us.NY-1-J),np.minimum(I,us.NX-1-I))-14)/14,0,1);jpg=lambda a,k,q_:'data:image/jpeg;base64,'+base64.b64encode(cv2.imencode('.jpg',np.clip(np.rint(a if k==1 else cv2.resize(a.astype(np.float32),None,fx=1/k,fy=1/k,interpolation=cv2.INTER_AREA)),0,255).astype(np.uint8),[cv2.IMWRITE_JPEG_QUALITY,q_])[1]).decode()
-    a=np.fromfile(raw,'<f4').reshape(-1,1+8*us.NX*us.NY);t=a[:,0];S=a[:,1:].reshape(-1,8,us.NY,us.NX);k=t>0;t,S=t[k],S[k];D=dict(t0=iso(T),made=made,la=o['la'],lo=o['lo'],mi=round(us.DX/1609.34,2),box=[round(float(x),4) for x in(lo0,la0,lo1,la1)],W=Wd,H=H,pick=o,t=[round(float(x),2) for x in t],A=jpg(A*255,8,90),E=[jpg(np.clip(g(s[1]),0,80)*3.1,1,60) for s in S]);HR=sorted({int(np.ceil(x-1e-3)) for x in t});D['h']=HR
+    a=np.fromfile(raw,'<f4').reshape(-1,1+8*us.NX*us.NY);t=a[:,0];S=a[:,1:].reshape(-1,8,us.NY,us.NX);k=t>t0+.01;t,S=t[k],S[k];D=dict(t0=iso(T),made=made,la=o['la'],lo=o['lo'],mi=round(us.DX/1609.34,2),box=[round(float(x),4) for x in(lo0,la0,lo1,la1)],W=Wd,H=H,pick=o,t=[round(float(x),2) for x in t],A=jpg(A*255,8,90),E=[jpg(np.clip(g(s[1]),0,80)*3.1,1,60) for s in S]);HR=sorted({int(np.ceil(x-1e-3)) for x in t});D['h']=HR
     top=lambda v:[np.max(S[(t>h-1+1e-3)&(t<=h+1e-3),v],0) for h in HR]
-    D['R']=[jpg((lambda r:np.where(r>.1,np.maximum(8,255*np.log(np.maximum(r,.1)/.1)/np.log(2000)),0))(g(S[(t>h-1+1e-3)&(t<=h+1e-3),0].sum(0))),1,62) for h in HR];rot=[np.max(np.abs(S[(t>h-1+1e-3)&(t<=h+1e-3),3]),0) for h in HR];D['U']=[jpg(np.clip(g(x),0,510)/2,1,66) for x in rot];D['G']=[jpg(np.clip(g(x),0,63)*4,2,72) for x in top(4)];D['I']=[jpg(np.clip(g(x),0,100)*2.5,1,66) for x in top(6)] # rotation m2/s2, gusts m/s, hail mm
-    D['max']=dict(echo=round(float(S[:,1].max())),rise=round(float(S[:,2].max()),1),rot=round(float(max(x.max() for x in rot))),gust=round(float(max(x[20:-20,20:-20].max() for x in top(4))),1),hail=round(float(S[:,6].max())),rain=round(float(S[:,0].sum(0).max()),1));s=json.dumps(D,separators=(',',':'));open(path,'w').write(s);return len(s),D['max']
+    D['R']=[jpg((lambda r:np.where(r>.1,np.maximum(8,255*np.log(np.maximum(r,.1)/.1)/np.log(2000)),0))(g(S[(t>h-1+1e-3)&(t<=h+1e-3),0].sum(0))),1,62) for h in HR];rot=[np.max(np.abs(S[(t>h-1+1e-3)&(t<=h+1e-3),3]),0) for h in HR];D['U']=[jpg(np.clip(g(x)*min(1,us.DX/2414),0,510)/2,1,66) for x in rot];D['G']=[jpg(np.clip(g(x),0,63)*4,2,72) for x in top(4)];D['I']=[jpg(np.clip(g(x),0,100)*2.5,1,66) for x in top(6)] # rotation m2/s2 (cells three times as fine show about three times as much: brought to the scale of the storm box), gusts m/s, hail mm
+    D['max']=dict(echo=round(float(S[:,1].max())),rise=round(float(S[:,2].max()),1),rot=round(float(max(x.max() for x in rot))),gust=round(float(max(x[20:-20,20:-20].max() for x in top(4))),1),hail=round(float(S[:,6].max())),rain=round(float(S[:,0].sum(0).max()),1),**({'spin':round(float(np.abs(S[:,7,20:-20,20:-20]).max())/1e4,4)} if t0 else {}));s=json.dumps(D,separators=(',',':'));open(path,'w').write(s);return len(s),D['max']
 def main():
-    t0=time.time();now=dt.datetime.strptime(os.environ['NOW'],'%Y-%m-%dT%H:%M:%SZ') if os.environ.get('NOW') else dt.datetime.now(dt.timezone.utc).replace(tzinfo=None);os.environ['USRES']='3';made=now.strftime('%Y-%m-%dT%H:%M:%SZ');[os.remove(W+'out/'+x) for x in('box.json',) if os.path.exists(W+'out/'+x)];CD=W+'dl';os.makedirs(CD,exist_ok=True);os.makedirs(W+'out',exist_ok=True)
+    t0=time.time();now=dt.datetime.strptime(os.environ['NOW'],'%Y-%m-%dT%H:%M:%SZ') if os.environ.get('NOW') else dt.datetime.now(dt.timezone.utc).replace(tzinfo=None);os.environ['USRES']='3';made=now.strftime('%Y-%m-%dT%H:%M:%SZ');[os.remove(W+x) for x in('out/box.json','out/super.json','super.json','parent.raw') if os.path.exists(W+x)];CD=W+'dl';os.makedirs(CD,exist_ok=True);os.makedirs(W+'out',exist_ok=True)
     D=days();o=None
     try: # chosen a minute ago by "pick"
         o=json.load(open(W+'out/box_pick.json'));o=o if o['T']==int((now-H0).total_seconds()/3600-.4) and not os.environ.get('NOW') else None
@@ -150,28 +157,59 @@ def main():
         MT=dict(metar.fetch(int(hn)-1,T,CD+'/metar'))
         if T in MT or T%12==0 or os.environ.get('NOW') or k==3:break
         time.sleep(45)
-    env=dict(NH='1',CU='0',STORM=W+'storm.raw',COLS='4');h=begin(us,W+'init.raw');S=int(h-T);say('box %d x %d cells of %.2f miles around %.1fN %.1fW, first state from Rapid at %s, start of the forecast %s, %.0f s'%(NB,NB,DXB/1609.34,o['la'],-o['lo'],iso(h),iso(T),time.time()-t0))
+    env=dict(NH='1',CU='0',STORM=W+'storm.raw',COLS='4',**({} if os.environ.get('NOSUP') else {'PSAVE':'%g,%g,%g,%s'%(*SUPT,SUPDT,W+'parent.raw')}));h=begin(us,W+'init.raw');S=int(h-T);say('box %d x %d cells of %.2f miles around %.1fN %.1fW, first state from Rapid at %s, start of the forecast %s, %.0f s'%(NB,NB,DXB/1609.34,o['la'],-o['lo'],iso(h),iso(T),time.time()-t0))
     if not -4<=S<=0:raise RuntimeError('the state of Rapid is from the wrong hour: %d'%S)
     env['INIT']=W+'init.raw';d=float(os.environ.get('DTB','20'));f=None
     for k in range(2):
         f=us.run(E,T,[MT],hours=HRS,cache=CD,log=say,env=env,start=S,nudge=True,radar=True,dt_=d*(1 if k==0 else .6))
         if not f['stopped']:break
         say('REPAIR the run broke off at hour',f['stopped'])
-    n,m=export(us,f,W+'storm.raw',T,made,o,W+'out/box.json');say('STRONGEST',json.dumps(m));[os.remove(W+x) for x in('init.raw','storm.raw') if os.path.exists(W+x)];say('READY TO SAVE %.0f s'%(time.time()-t0),iso(T),'to +%d h, %d KB'%(HRS,n//1024),'stopped at %s'%f['stopped'] if f['stopped'] else '')
-def writes(fn): # fn: saved answer of db_list on the page's collection "us". Prints the files arguments for db_write_files: the pieces first, the record that names them last. On a quiet hour only that record
+    n,m=export(us,f,W+'storm.raw',T,made,o,W+'out/box.json');say('STRONGEST',json.dumps(m));go=False
+    if os.path.exists(W+'parent.raw') and not f['stopped']:
+        try:
+            j,i,q,x=turning(W+'storm.raw',NB);go=q>=SUPMIN;say('%s turning storms between hour %d and %d: amount %.1f (needs %g), strongest %.0f'%('SUPER GO' if go else 'NO SUPER BOX',*SUPT,q,SUPMIN,x));json.dump(dict(T=T,nb=NB,made=made,boxc=os.environ['BOXC'],dx=DXB,j=j,i=i,sum=q,peak=x,o=o),open(W+'super.json','w'))
+        except Exception as e:say('NOTE no place for the super box:',repr(e)[:200])
+    [os.remove(W+x) for x in('init.raw','storm.raw')+(() if go else ('parent.raw',)) if os.path.exists(W+x)];say('READY TO SAVE %.0f s'%(time.time()-t0),iso(T),'to +%d h, %d KB'%(HRS,n//1024),'stopped at %s'%f['stopped'] if f['stopped'] else '')
+# ---- the super storm box: cells of half a mile for two hours over the strongest turning that the storm box shows ----
+SUPT=(2,4);SUPDT=.25;SUPN=int(os.environ.get('SUPN','480'));SUPMIN=float(os.environ.get('SUPMIN','15'))
+def turning(raw,nb,t0=SUPT[0],t1=SUPT[1]): # -> row, column of the strongest turning of that span, how much of it there is, its peak (m2/s2)
+    from scipy.ndimage import gaussian_filter,uniform_filter,maximum_filter
+    a=np.memmap(raw,'<f4','r').reshape(-1,1+8*nb*nb);S=np.zeros((nb,nb),np.float32);top=S.copy()
+    for x in a:
+        if t0<x[0]<=t1+.01:
+            f=x[1:].reshape(8,nb,nb);r=np.where((f[1]>=40)&(f[2]>=8),np.abs(f[3]),0);r[:16]=r[-16:]=0;r[:,:16]=r[:,-16:]=0;top=np.maximum(top,r)
+    S=np.clip(maximum_filter(top,3)-75,0,250)/75;n=SUPN//3;w=uniform_filter(S,n-24,mode='constant');h=n//2+6;w+=1e-3*gaussian_filter(S,15,mode='constant');w[:h]=w[-h:]=-1;w[:,:h]=w[:,-h:]=-1;j,i=np.unravel_index(w.argmax(),w.shape);c=np.s_[j-n//2:j+n//2,i-n//2:i+n//2];return int(j),int(i),float(S[c].sum()),float(top[c].max())
+def nest(par,nb,j0,i0,zp,path): # the states of the storm box, cut out for the super box
+    n=SUPN//3+9;a=slice(j0-4,j0-4+n),slice(i0-4,i0-4+n);b=nb*nb*4;full,few=4+(6+10*L)*b,4+(1+4*L)*b;m=1+(os.path.getsize(par)-full)//few;tt=[]
+    with open(par,'rb') as f,open(path,'wb') as o:
+        for k in range(m):f.seek(0 if k==0 else full+(k-1)*few);tt.append(np.fromfile(f,'<f4',1)[0])
+        o.write(np.array([m,n,n],'<f4').tobytes());o.write(np.array(tt,'<f4').tobytes());o.write(np.asarray(zp)[a].astype('<f4').tobytes());f.seek(0)
+        for k in range(m):
+            f.seek(4,1)
+            for _ in range(6+10*L if k==0 else 1+4*L):o.write(np.fromfile(f,'<f4',nb*nb).reshape(nb,nb)[a].tobytes())
+    return tt
+def sup(): # after "run": reads what that one left behind
+    t0=time.time();K=json.load(open(W+'super.json'));o=K['o'];T=K['T'];nb=K['nb'];made=K['made'];j,i=K['j'],K['i'];j0,i0=j-SUPN//6,i-SUPN//6;os.environ['USRES']='3';CD=W+'dl'
+    os.environ.update(BOXC=K['boxc'],BOXN=str(nb),BOXDX=str(K['dx']));import us;zp=us.fixed()['z'];la,lo=float(us.LA[j,i]),float(us.LO[j,i]);tt=nest(W+'parent.raw',nb,j0,i0,zp,W+'nest.raw');os.remove(W+'parent.raw')
+    os.environ.update(BOXN=str(SUPN),BOXDX=str(K['dx']/3),BOXSUB='%d,%d,%d'%(j0,i0,nb));sys.modules.pop('us');import us;assert abs(us.LA[SUPN//2+1,SUPN//2+1]-la)<.01 and abs(us.LO[SUPN//2+1,SUPN//2+1]-lo)<.01
+    say('super box %d x %d cells of %.2f miles around %.1fN %.1fW, %s to %s'%(SUPN,SUPN,us.DX/1609.34,la,-lo,iso(T+tt[0]),iso(T+tt[-1])));E=world(days(),T) if not K.get('test') else K['test'];d=float(os.environ.get('DTS','6.6666667'))
+    env=dict(NH='1',CU='0',STORM=W+'super.raw',STOEV='300',LLV='1',COLS='4',NEST=W+'nest.raw');f=us.run(E,T,{},hours=SUPT[1],cache=CD,log=say,env=env,start=SUPT[0],nudge=False,radar=False,dt_=d)
+    n,m=export(us,f,W+'super.raw',T,made,dict(o,la=round(la,2),lo=round(lo,2),turn=round(K['peak']),amount=round(K['sum'],1)),W+'out/super.json',t0=SUPT[0]);say('STRONGEST',json.dumps(m));[os.remove(W+x) for x in('nest.raw','super.raw','super.json') if os.path.exists(W+x)];say('READY TO SAVE THE SUPER BOX %.0f s'%(time.time()-t0),iso(T+SUPT[0]),'to',iso(T+SUPT[1]),'%d KB'%(n//1024),'stopped at %s'%f['stopped'] if f['stopped'] else '')
+def writes(fn,sup=False): # fn: saved answer of db_list on the page's collection "us". Prints the files arguments for db_write_files: the pieces first, the record that names them last. On a quiet hour only that record. sup: the same for the super box
     U={}
     if fn!='none' and os.path.exists(fn):
         for l in open(fn):
             try:d=json.loads(l)
             except Exception:continue
             if 'id' in d:U[d['id']]=d
-    p=json.load(open(W+'out/box_pick.json'));old=(U.get('bmeta') or {}).get('data') or {};o=lambda n:{'op':'set','path':'us/'+n,'file_path':W+'out/%s.json'%n,**({'ifVersion':U[n]['version']} if n in U else {})};M={'made':p['made'],'t0':iso(p['T']),'go':False,'slot':old.get('slot','b'),'pick':p,'done':dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}
-    if os.path.exists(W+'out/box.json'):
-        t=open(W+'out/box.json').read();sl='b' if old.get('slot')=='a' else 'a';P=[t[i:i+228000] for i in range(0,len(t),228000)];X=[]
-        for i,q in enumerate(P):n='b_%s%d'%(sl,i);json.dump({'made':p['made'],'i':i,'s':q},open(W+'out/'+n+'.json','w'));X.append(o(n))
+    src,mt,pr=('super','smeta','x_') if sup else ('box','bmeta','b_');p=json.load(open(W+'out/box_pick.json'));old=(U.get(mt) or {}).get('data') or {};o=lambda n:{'op':'set','path':'us/'+n,'file_path':W+'out/%s.json'%n,**({'ifVersion':U[n]['version']} if n in U else {})};M={'made':p['made'],'t0':iso(p['T']),'go':False,'slot':old.get('slot','b'),'pick':p,'done':dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}
+    if os.path.exists(W+'out/%s.json'%src):
+        t=open(W+'out/%s.json'%src).read();sl='b' if old.get('slot')=='a' else 'a';P=[t[i:i+228000] for i in range(0,len(t),228000)];X=[]
+        for i,q in enumerate(P):n=pr+sl+str(i);json.dump({'made':p['made'],'i':i,'s':q},open(W+'out/'+n+'.json','w'));X.append(o(n))
         for i in range(0,len(X),4):print('CALL',i//4+1,json.dumps(X[i:i+4]))
-        M.update(go=True,slot=sl,parts=len(P),max=json.loads(t)['max'])
-    json.dump(M,open(W+'out/bmeta.json','w'));print('LAST CALL',json.dumps([o('bmeta')]))
+        j=json.loads(t);M.update(go=True,slot=sl,parts=len(P),max=j['max'])
+        if sup:M['pick']=j['pick']
+    json.dump(M,open(W+'out/%s.json'%mt,'w'));print('LAST CALL',json.dumps([o(mt)]))
 if __name__=='__main__':
     sys.path.insert(0,W)
     if sys.argv[1]=='pick':
@@ -180,4 +218,5 @@ if __name__=='__main__':
     elif sys.argv[1]=='writes':
         try:import github;print=github.tee
         except Exception as e:print('NOTE no github.py:',repr(e)[:80])
-        writes(sys.argv[2])
+        writes(sys.argv[2],len(sys.argv)>3)
+    elif sys.argv[1]=='super':sup()

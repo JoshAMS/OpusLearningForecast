@@ -14,6 +14,7 @@ N3=(1008,640);AREAS={'all':(0,0,1008,640),'w':(0,0,376,640),'m':(296,0,416,640),
 AREA=os.environ.get('AREA','all');AREAS.update(json.loads(os.environ.get('AREAS3','{}'))) # AREAS3: other strips, for trials
 if USR=='3' and not BOXC:DX=4828.;OI,OJ,NX,NY=AREAS[AREA] if AREA in AREAS else [int(v) for v in AREA.split(',')]
 C0J,C0I=((NY-1)/2,(NX-1)/2) if USR!='3' or BOXC else ((N3[1]-1)/2-OJ,(N3[0]-1)/2-OI) # where the middle of the map projection lies on this grid
+if os.environ.get('BOXSUB'):_j,_i,_p=[float(v) for v in os.environ['BOXSUB'].split(',')];C0J,C0I=3*((_p-1)/2-_j)+1,3*((_p-1)/2-_i)+1 # a box inside the storm box, on the same map: row and column where it begins there, and how many cells that one has
 NAMES='T2 RH2 U10 V10 SLP rain snow T850 Z500 pbl cloud Tskin lwdown swe smoke aod'.split()
 _n=np.log(np.cos(P1)/np.cos(P2))/np.log(np.tan(np.pi/4+P2/2)/np.tan(np.pi/4+P1/2));_F=np.cos(P1)*np.tan(np.pi/4+P1/2)**_n/_n;_rho=lambda la:RE*_F/np.tan(np.pi/4+np.radians(la)/2)**_n;_r0=_rho(LAT0)
 def ll2ij(la,lo): # degrees -> row, column on the regional grid
