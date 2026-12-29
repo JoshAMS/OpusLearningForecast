@@ -32,7 +32,7 @@ def mfile(prod,t,cache): # one MRMS map: 3500 x 7000 points of a hundredth of a 
     import gzip,eccodes as E
     n=t.strftime('%Y%m%d-%H%M%S');f='%s/%s_%s.gz'%(cache,prod,n)
     if not os.path.exists(f):
-        b=urllib.request.urlopen(M%(prod,prod,n),timeout=60).read();gzip.decompress(b);open(f,'wb').write(b)
+        os.makedirs(cache,exist_ok=True);b=urllib.request.urlopen(M%(prod,prod,n),timeout=60).read();gzip.decompress(b);open(f,'wb').write(b)
     h=E.codes_new_from_message(gzip.decompress(open(f,'rb').read()));v=E.codes_get_array(h,'values').astype(np.float32);ok=(E.codes_get(h,'Ni'),E.codes_get(h,'Nj'))==(7000,3500);E.codes_release(h);assert ok;return v.reshape(3500,7000)
 def onto(v,grid,shape): # means over the cells of the model
     global _m

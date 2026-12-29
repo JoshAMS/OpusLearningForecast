@@ -29,7 +29,7 @@ class Rain:
                 if h>T or k in s.done or h<T-3:continue
                 if h not in R:
                     try:o=radar(h);R[h]=None if o is None else blocks(o,o>=0)
-                    except Exception:R[h]=None
+                    except Exception as e:R[h]=None;s.why=repr(e)[:110]
                 o=R[h]
                 if o is None:continue
                 F=x_(np.frombuffer(lzma.decompress(base64.b64decode(p['b'])),np.uint8).reshape(p['s'])) if F is None else F;x=F[i];w=o>=0;s.done[k]=int(T);g=LG(i+1);m+=1
@@ -39,7 +39,7 @@ class Rain:
                     if q.sum()>30:s.e=[round(float(a),3) for a in(.97*s.e[0]+np.sqrt(((x-o)[q]**2).mean()),.97*s.e[1]+np.sqrt(((y-o)[q]**2).mean()),.97*s.e[2]+1)]
         s.done={k:v for k,v in s.done.items() if v>=T-30}
         if m and s.e[2]>2:s.trust=float(np.clip(s.trust+(.05 if s.e[1]<=s.e[0] else -.1),0,1))
-        t=s.table(1);return 'RAIN AMOUNTS %d hours compared, trust %.2f'%(m,s.trust)+('' if t is None else '; 1, 3, 10 mm an hour times %s'%' '.join('%.2f'%np.interp(np.log(v),np.log(ED),t) for v in(1,3,10)))+('; typical miss without and with it %.2f %.2f mm'%(s.e[0]/s.e[2],s.e[1]/s.e[2]) if s.e[2]>0 else '')
+        t=s.table(1);return 'RAIN AMOUNTS %d hours compared, trust %.2f'%(m,s.trust)+('; NOTE no radar for an hour: '+s.why if getattr(s,'why',None) else '')+('' if t is None else '; 1, 3, 10 mm an hour times %s'%' '.join('%.2f'%np.interp(np.log(v),np.log(ED),t) for v in(1,3,10)))+('; typical miss without and with it %.2f %.2f mm'%(s.e[0]/s.e[2],s.e[1]/s.e[2]) if s.e[2]>0 else '')
     def add(s,T,rain): # rain: [hour from the start, row, column] sums since the start, before any correction
         n=min(len(rain)-1,MAXL);B=np.stack([np.maximum(blocks(rain[i+1]-rain[i]),0) for i in range(n)]);t=[s.factor(1),s.factor(6)];s.p=[p for p in s.p if p['t']!=T and p['t']>=T-MAXL-1]+[{'t':int(T),'s':list(B.shape),'b':base64.b64encode(lzma.compress(z_(B).tobytes(),preset=9)).decode(),'f':[None if x is None else [round(float(v),3) for v in x] for x in t]}]
     def apply(s,rain): # -> the same sums with amounts as learned; the strength is that of the blocks around, so that the pattern inside them stays
