@@ -436,7 +436,9 @@ def uswrites(f,g): # what the US machine saves. f, g: saved answers of db_list o
                 f1=W+'out/snd%d.json'%i;b=os.path.getsize(f1)
                 if not X or z+b>900000 or len(X)>7:X=[];C.append(X);z=0
                 X.append({'op':'set','path':'arch/P%s_%d'%(q['id'],i),'file_path':f1});z+=b
-            end.append(o('snd','sndmeta.json'));old+=[{'op':'delete','path':'arch/P%s_%d'%(was['id'],i),'ifVersion':1} for i in range(was['hours'])] if was.get('id') else []
+            end.append(o('snd','sndmeta.json'));pv=was.pop('prev',None) or {} # the soundings of the run before stay until the next run: the page shows them while the other parts of a new run are not in
+            old+=[{'op':'delete','path':'arch/P%s_%d'%(pv['id'],i),'ifVersion':1} for i in range(pv['hours'])] if pv.get('id') and pv['id'] not in(was.get('id'),q['id']) else []
+            if was.get('id'):q['prev']=was;json.dump(q,open(W+'out/sndmeta.json','w'))
     bx=[os.path.basename(f)[:-5] for f in glob.glob(W+'out/tcb_*.json')];C+=[[e(b,b+'.json') for b in bx[i:i+3]] for i in range(0,len(bx),3)];old+=[{'op':'delete','path':'core/'+k,'ifVersion':V[k]['version']} for k in V if k.startswith('tcb_') and k not in bx]
     if not os.path.exists(W+'out/tcbi.json'):json.dump({'made':u['made'],'boxes':{}},open(W+'out/tcbi.json','w'))
     end.append(e('tcbi','tcbi.json'))

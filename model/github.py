@@ -35,7 +35,7 @@ def prune(names,rd): # files of runs that the lists no longer name. rd: reads on
     if LR:ok|={'data/arch/L%s_%d.json'%(r['id'],i) for r in LR for i in range(r['parts'])}
     ok|={'data/arch/S'+v[:13].translate(str.maketrans('','','-T'))+'.json' for v in S};ok|={'old/us_%s.json'%u['id'] for u in U}|{'old/r_%s.json'%u['id'] for u in U if u.get('r')}
     A=L('us/ak','runs');ok|={'old/ak_%s.json'%x['id'] for x in A}
-    if sn.get('id'):ok|={'data/arch/P%s_%d.json'%(sn['id'],i) for i in range(sn['hours'])}
+    for q in(sn,sn.get('prev') or {}):ok|={'data/arch/P%s_%d.json'%(q['id'],i) for i in range(q['hours'])} if q.get('id') else set()
     have=lambda n:R if re.match(r'data/arch/\d',n) else LR if n.startswith('data/arch/L') else S if n.startswith('data/arch/S') else sn if n.startswith('data/arch/P') else A if n.startswith('old/ak_') else U
     return [n for n in names if re.match(r'(data/arch/|old/)',n) and n not in ok and have(n)]
 def readme(rd,names,rap):
