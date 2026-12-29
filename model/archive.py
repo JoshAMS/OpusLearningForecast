@@ -1,5 +1,5 @@
 """Keeps the finished Opus forecast of this run, so that the pages can show older runs. python3 archive.py -> out/arch*.json and out/arch.json
-Runs the pages' own blending code (page.json) in node with the newest model files (./models), live reports (in/obs*) and HRRR (in/hrrr*)."""
+Runs the pages' own blending code (page.json) in node with OLF's own runs and live reports (in/obs*). No other model goes in."""
 import json,os,re,base64,glob,subprocess,struct,datetime as dt,numpy as np,cv2
 W=os.path.dirname(os.path.abspath(__file__))+'/';os.makedirs(W+'blend',exist_ok=True)
 def docs(p):
@@ -24,9 +24,7 @@ def main():
         if isinstance(d,list):return [walk(x,size) for x in d]
         if isinstance(d,dict):return {k:walk(v,size) for k,v in d.items()}
         return d
-    win={};need=[n for n in('gfs','euro','icon') if not os.path.exists(W+'models/%s.js'%n)]
-    if need:print('NEED',' '.join(n+'.js' for n in need));return
-    for n in('gfs','euro','icon'):s=open(W+'models/%s.js'%n).read();win['OD_'+n.upper()]=walk(json.loads(s[s.index('window.OD_'):].split('=',1)[1].rstrip().rstrip(';')))
+    win={};b=json.load(open(W+'page.json'))['base.js'];win['OD_BASE']=walk(json.loads(b[b.index('window.OD_BASE='):].split('=',1)[1].rstrip().rstrip(';')))
     if os.path.exists(W+'fine.js'):s=open(W+'fine.js').read();win['OD_FINE']=walk(json.loads(s[s.index('window.OD_'):].split('=',1)[1].rstrip().rstrip(';')),None) # true ground heights: optional
     # Opus US, the 12-mile model: this run's own (out/us.json, the whole file) or the newest one in the database (in/us*); optional
     us=None
@@ -40,19 +38,15 @@ def main():
         if us and not -7200<(made-T(us['an'])).total_seconds()<129600:us=None
         us=walk(us,None) if us else None
     except Exception as e:print('NOTE Opus US not used:',repr(e)[:150]);us=None
-    H=[d for d in docs('hrrr') if d.get('run') and d.get('f') and T(d['run'])<=made];h=None
-    if H:
-        r=max(d['run'] for d in H);q=[d for d in H if d['run']==r]
-        if len(q)>1 and (made-T(r)).total_seconds()<43200:h=walk({**q[0],'f':{k:v for d in q for k,v in d['f'].items()}},None)
     L=sorted([d for d in docs('obs') if d.get('metar') and T(d['t'])<=made+dt.timedelta(minutes=90 if not os.environ.get('NOW') else 0)],key=lambda d:d['t'],reverse=True);ob=None
     if L and (made-T(L[0]['t'])).total_seconds()<4*3600:t=T(L[0]['t']);rd=next((d['radar'] for d in L if (d.get('radar') or {}).get('d') and (t-T(d['radar']['t'])).total_seconds()<5400),None);ob={'t':L[0]['t'],'metar':'\n'.join(str(d['metar']) for d in L if (t-T(d['t'])).total_seconds()<21600),'radar':rd}
     card=None
     try:
         import score;q=json.load(open(W+'state.json')).get('score');card=score.table(q) if q else None
     except Exception as e:print('NOTE scorecard not used:',repr(e)[:150])
-    json.dump({'pics':pics,'win':win,'core':walk(core),'hrrr':h,'us':us,'obs':ob,'js':json.load(open(W+'page.json')),'score':card},open(W+'blend/in.json','w'));open(W+'blend/pics.bin','wb').write(b''.join(buf))
+    json.dump({'pics':pics,'win':win,'core':walk(core),'us':us,'obs':ob,'js':{k:v for k,v in json.load(open(W+'page.json')).items() if k!='base.js'},'score':card},open(W+'blend/in.json','w'));open(W+'blend/pics.bin','wb').write(b''.join(buf))
     r=subprocess.run(['node','--max-old-space-size=3000',W+'blend.js'],capture_output=True,text=True,timeout=560);print(r.stdout.strip()[-300:],r.stderr.strip()[-600:]);assert r.returncode==0
-    o=json.load(open(W+'blend/out.json'));a=np.fromfile(W+'blend/out.bin','<f4');p=0;D={'id':re.sub(r'\D','',m['made'][:16]),'run':m['run'],'an':m['an'],'made':m['made'],'start':int(o['start']),'T':[None]*2,'U':[None]*2,'P':[None]*2,'R':[None]*2,'H':[None]*2,'sys':[[],[]]+o['sys'],'own':o['own'],'live':o['live'],'models':{n:win['OD_'+n.upper()]['run'] for n in('gfs','euro','icon')}}
+    o=json.load(open(W+'blend/out.json'));a=np.fromfile(W+'blend/out.bin','<f4');p=0;D={'id':re.sub(r'\D','',m['made'][:16]),'run':m['run'],'an':m['an'],'made':m['made'],'start':int(o['start']),'T':[None]*2,'U':[None]*2,'P':[None]*2,'R':[None]*2,'H':[None]*2,'sys':[[],[]]+o['sys'],'own':o['own'],'live':o['live']}
     J=lambda a,q:'data:image/jpeg;base64,'+base64.b64encode(cv2.imencode('.jpg',np.clip(np.rint(a),0,255).astype(np.uint8),[cv2.IMWRITE_JPEG_QUALITY,q])[1]).decode();lin=lambda x,a,b:(x-a)/(b-a)*255
     for k in range(19):
         def g(w,h):

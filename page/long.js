@@ -46,5 +46,5 @@ O.back={
   // typical pressure difference between two such maps at one time, 25 to 75 degrees north
   miss:(A,B,t)=>{const h=(t-O.start)/H36,la=[],lo=[];for(let a=27;a<75;a+=4)for(let b=-180;b<180;b+=5){la.push(a);lo.push(b)}const g=O.pts(la.map((a,i)=>[a,lo[i]])),x=O.longView(()=>O.get('o','P',h,g),A),y=O.longView(()=>O.get('o','P',h,g),B);let s=0,w=0;for(let i=0;i<g.n;i++){const c=Math.cos(la[i]*Math.PI/180);s+=c*(x[i]-y[i])**2;w+=c}return Math.sqrt(s/w)}};
 /* ---- the scorecard as rows: average miss of each model for a region (0 US East, 1 US West, 2 rest of the north, 3 tropics, 4 south) ---- */
-O.scoreTable=(v,r)=>{const S=O.sc;if(!S)return null;const N=[['euro','Euro'],['gfs','GFS'],['icon','ICON'],['core','OLF'],['us','OLF US'],['opus','OLF']];return{lead:S.lead,since:S.since,checks:S.checks,rows:N.map(([k,n])=>{const T=S.m[k]?.[v];return T&&T.e[r]?.some(x=>x>0)?{k,n,e:T.e[r],b:T.b[r],c:T.n[r]}:null}).filter(Boolean)}};
+O.scoreTable=(v,r)=>{const S=O.sc;if(!S)return null;const N=[['euro','Euro'],['gfs','GFS'],['icon','ICON'],['core','OLF world'],['us','OLF US'],['opus','OLF']];return{lead:S.lead,since:S.since,checks:S.checks,rows:N.map(([k,n])=>{const T=S.m[k]?.[v];return T&&T.e[r]?.some(x=>x>0)?{k,n,e:T.e[r],b:T.b[r],c:T.n[r]}:null}).filter(Boolean)}};
 }

@@ -1,4 +1,4 @@
-// Works out the full Opus forecast (own physics, GFS, Euro, ICON, HRRR and live reports together) with the pages' own code, so that each run can be kept.
+// Works out the full OLF forecast (its own runs and live reports, no other model) with the pages' own code, so that each run can be kept.
 // node blend.js: reads blend/in.json and blend/pics.bin, writes blend/out.bin and blend/out.json
 const fs=require('fs'),W=__dirname+'/',J=JSON.parse(fs.readFileSync(W+'blend/in.json','utf8')),B=fs.readFileSync(W+'blend/pics.bin');
 const wn=globalThis.window=globalThis;window.Blob=class{constructor(p){this.p=p[0]}};
@@ -6,8 +6,8 @@ window.createImageBitmap=async b=>{const i=b.p[0]|b.p[1]<<8|b.p[2]<<16;return{i,
 window.document={createElement:()=>{const c={width:0,height:0,im:null};c.getContext=()=>({drawImage:im=>{c.im=im},getImageData:(x,y,w,h)=>{const[o,a,b]=c.im.d;if(a!==w||b!==h)throw Error('picture '+c.im.i+' has the wrong size');const d=new Uint8ClampedArray(w*h*4);for(let i=0;i<w*h;i++)d[i*4]=B[o+i];return{data:d}}});return c},getElementById:()=>null};
 const load=t=>(0,eval)(t);
 (async()=>{
-  for(const k in J.win)window[k]=J.win[k];for(const f of['nbm.js','obs.js','plan.js','core.js','live.js'])load(J.js[f]);const O=window.OD;O.solo=true;// older runs are kept as OLF's own forecast, without the other models
-  O.coreNew=Promise.resolve(J.core);window.OD_CORE=null;await O.load(()=>{});O.setPlan(O.firstPlan());if(J.hrrr)try{await O.setHrrr(J.hrrr)}catch(e){console.log('NOTE HRRR',e.message)}else O.hrrr=null;
+  for(const k in J.win)window[k]=J.win[k];for(const f of['obs.js','plan.js','core.js','live.js'])load(J.js[f]);const O=window.OD;O.solo=true;// older runs are kept as OLF's own forecast, without the other models
+  O.coreNew=Promise.resolve(J.core);window.OD_CORE=null;await O.load(()=>{});O.setPlan(O.firstPlan());O.hrrr=null;
   if(J.score&&O.setScore)try{O.setScore(J.score)}catch(e){console.log('NOTE scorecard',e.message)}
   if(J.us&&O.setUs)try{await O.setUs(J.us);console.log('Opus US',J.us.an)}catch(e){console.log('NOTE Opus US',e.message)}
   if(J.obs)try{O.setObs(J.obs)}catch(e){console.log('NOTE live reports',e.message)}

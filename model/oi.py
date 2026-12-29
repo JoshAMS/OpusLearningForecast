@@ -65,8 +65,8 @@ def detail(st,balloons,tab,msg): # what the layers above cannot show: sharp temp
         la,lo=tab[:,0]/100.,tab[:,1]/100.;el=np.where(tab[:,5]>-9000,tab[:,5],9999).astype(float);sea=tab[:,6]==0;late=np.exp(-(tab[:,7]/80.)**2);zs=S['zs']/9.80665;t2=st['t2'] if 't2' in st else st['T'][L-1]+.6;m=(tab[:,3]>-9000)&(el<2500);T=tab[m,3]/10.+273.15;a,o=la[m],lo[m];h=np.where(sea[m],0,el[m]);d=T-(at(t2,a,o)+np.where(sea[m],0,(at(zs,a,o)-h)*.0062));w=late[m]*np.where(sea[m],.6,np.exp(-((at(zs,a,o)-h)/500.)**2));tp=((600,.5),(300,.35),(170,.4));ok=da.buddies(a,o,d,w,5.5,tp);f,fit=da.gridfit(a[ok],o[ok],np.clip(d[ok],-15,15),w[ok],tp);msg.append('2 m temperature %d, miss %.1f'%(ok.sum(),np.sqrt((d[ok]**2).mean())))
         KT=ENV('KT',.7)
         for k,x in enumerate(ramp([.76,.835,.90,.9525,.9875],[0,.05,.2,.5,.8])):st['T'][k]+=f*x*KT
-        st['ts']=np.where(S['land']>.5,st['ts']+f*.9,st['ts']);st['t2']=t2+f;m=(tab[:,4]>-9000)&(el<1200);a,o=la[m],lo[m];q=qsat(tab[m,4]/10.+273.15,at(np.exp(st['lnps']),a,o));d=q-at(st['q'][L-1],a,o);ok=np.abs(d)<.007;f,_=da.gridfit(a[ok],o[ok],d[ok],late[m][ok],((450,.5),(250,.4)))
-        for k,x in enumerate(ramp([.835,.90,.9525,.9875],[0,.3,.6,.8])):st['q'][k]=st['q'][k]+f*x
+        st['ts']=np.where(S['land']>.5,st['ts']+f*.9,st['ts']);st['t2']=t2+f;m=(tab[:,4]>-9000)&(el<1200);a,o=la[m],lo[m];q=qsat(tab[m,4]/10.+273.15,at(np.exp(st['lnps']),a,o))*np.where(sea[m],ENV('SEAQ',.945),1);d=q-at(st['q'][L-1],a,o);ok=np.abs(d)<.007;f,_=da.gridfit(a[ok],o[ok],d[ok],late[m][ok],((450,.5),(250,.4)))
+        for k,(x,y) in enumerate(zip(ramp([.835,.90,.9525,.9875],[0,.3,.6,.8]),ramp([.835,.90,.9525,.9875],[0,ENV('SQ1',.1),ENV('SQ2',.3),.6]))):st['q'][k]=st['q'][k]+f*np.where(S['land']>.5,x,y)
     st['q']=np.clip(st['q'],1e-7,qsat(st['T'],p*100))
 def analyse(st,t,balloons,tab,sat=True,wide=1.,moist=True,winds=None,snd=None,bias=None,hum=None):
     """balloons: [[id,lat,lon,ps,[z,T,dep,u,v] on 13 levels]], tab: surface table, winds: table of winds.py (lat, lon, hPa, u, v, error, kind)"""

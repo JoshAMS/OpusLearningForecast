@@ -43,7 +43,7 @@ if done:
         if h:s['models']=h;json.dump(s,open(W+'out/state.json','w'),separators=(',',':'))
     except Exception as e:print('NOTE',e)
     a=subprocess.run(P('archive.py'),capture_output=True,text=True);print(a.stdout[-600:],a.stderr[-600:] if a.returncode else '')
-new=' '.join(sorted(f for f in os.listdir(W+'pages') if f.endswith('.js'))) if os.path.isdir(W+'pages') else ''
+new='' # GFS, the Euro and ICON are only scored here; the page does not show them
 if done:
     part('score.py',[],300);part('longlearn.py',[],300);part('why.py',[],900);part('guard.py',[],120)
     print('READY TO SAVE %.0f s'%(time.time()-t),'| new model files:',new,flush=True)

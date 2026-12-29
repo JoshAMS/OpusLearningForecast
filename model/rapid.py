@@ -374,6 +374,8 @@ def main():
     if mem.rain and not os.environ.get('NORAINL'):
         try:import radar as rr;mem.rain.ground(us.fixed()['z']);say(mem.rain.check(T,lambda h:rr.mrms(H0+dt.timedelta(hours=float(h)),(us.LA,us.LO),(us.NY,us.NX),CD+'/st4',.5)))
         except Exception as e:say('NOTE rain amounts not compared:',repr(e)[:160])
+        try:say(mem.rain.rival(TM if TM<T else T,lambda h:rr.mrms(H0+dt.timedelta(hours=float(h)),(us.LA,us.LO),(us.NY,us.NX),CD+'/st4',.5),us.LA,us.LO,say))
+        except Exception as e:say('NOTE HRRR not scored:',repr(e)[:160])
     try:
         rv=review(pend_,MT[T],T,mem) if T in MT else None # without reports there is nothing to look back on
         if rv:mem.rev=(mem.rev+[rv])[-24:];say('REVIEW',json.dumps(rv))
@@ -486,7 +488,9 @@ def writes(fn): # fn: saved answer of db_list on the page's collection "us". Pri
     old=(U.get('rmeta_'+A) or {}).get('data') or {};sl='b' if old.get('slot')=='a' else 'a';t=open(W+'out/rapid_%s.json'%A).read();D=json.loads(t);P=[t[i:i+228000] for i in range(0,len(t),228000)];o=lambda p,f:{'op':'set','path':'us/'+p,'file_path':W+'out/'+f,**({'ifVersion':U[p]['version']} if p in U else {})};X=[]
     for i,p in enumerate(P):n='r_%s_%s%d'%(A,sl,i);json.dump({'made':D['made'],'i':i,'s':p},open(W+'out/'+n+'.json','w'));X.append(o(n,n+'.json'))
     for i in range(0,len(X),4):print('CALL',i//4+1,json.dumps(X[i:i+4]))
-    json.dump({'area':A,'t0':D['t0'],'made':D['made'],'done':dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'parts':len(P),'slot':sl},open(W+'out/rmeta_%s.json'%A,'w'));print('LAST CALL',json.dumps([o('rmeta_'+A,'rmeta_%s.json'%A)]))
+    try:q=json.load(open(W+'out/rmem_%s.json'%A))['rain'];hr=q['rv'] if q.get('rh') else None # the rain scores of Rapid and HRRR, for the page
+    except Exception:hr=None
+    json.dump({'area':A,'t0':D['t0'],'made':D['made'],'done':dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'parts':len(P),'slot':sl,**({'hr':hr} if hr else {})},open(W+'out/rmeta_%s.json'%A,'w'));print('LAST CALL',json.dumps([o('rmeta_'+A,'rmeta_%s.json'%A)]))
 if __name__=='__main__':
     if len(sys.argv)>2 and sys.argv[1]=='writes':
         try:import github;print=github.tee
