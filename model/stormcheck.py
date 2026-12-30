@@ -37,7 +37,7 @@ def seen(h,cache): # what the radar saw in the hours of a box, on its grid
     J=np.clip(np.rint((55-la)*100-.5).astype(int)-j0,0,j1-j0-1);I=np.clip(np.rint((lo+130)*100-.5).astype(int)-i0,0,i1-i0-1);sy,sx=max(int(round((b[3]-b[1])/h['H']*100)),1),max(int(round((b[2]-b[0])/h['W']*100)),1);cut=lambda a:a[j0:j1,i0:i1]
     top=lambda a:maximum_filter(np.maximum(cut(a),0),(sy,sx))[np.ix_(J,I)];mean=lambda a:uniform_filter(np.maximum(cut(a),0),(sy,sx))[np.ix_(J,I)];F={k:[] for k in SEE};ok=[]
     for x in h['h']:
-        t=day(h['T']+x);p=lambda n,t,tol=12:pic(n,t,cache,tol);Z=[p('MergedReflectivityQCComposite',t-dt.timedelta(minutes=q),6) for q in(0,15,30,45)];F['E'].append(top(np.max(Z,0)));F['R'].append(mean(p('RadarOnly_QPE_01H',t)));F['ML'].append(top(p('RotationTrackML60min',t))*1);F['LL'].append(top(p('RotationTrack60min',t))*1);F['I'].append(top(p('MESH_Max_60min',t)));ok.append(mean((p('RadarQualityIndex',t)>=.3)*1.)>.5)
+        t=day(h['T']+x);p=lambda n,t,tol=12:pic(n,t,cache,tol);Z=[p('MergedReflectivityQCComposite',t-dt.timedelta(minutes=q),6) for q in(0,15,30,45)];F['E'].append(top(np.max(Z,0)));F['R'].append(mean(p('RadarOnly_QPE_01H',t)));F['ML'].append(top(p('RotationTrackML60min',t))*1);F['LL'].append(top(p('RotationTrack60min',t))*1);F['I'].append(top(p('MESH_Max_60min',t)));ok.append(mean((p('RadarQualityIndex',t)>=.6)*1.)>.5) # below .6 mountains hide too much: rain in the gauge, none on the radar
     return {k:np.stack(v) for k,v in F.items()},np.stack(ok)
 def rapidrain(git,h): # OLF-Rapid's rain of the same start hour, if its run is still in the copy on GitHub -> (hours, y, x)
     git('fetch','-q','--depth','1','--filter=blob:none','origin','+refs/heads/runs:refs/remotes/origin/runs');rd=lambda n:json.loads(git('cat-file','blob','refs/remotes/origin/runs:'+n));b=h['box'];la=b[3]-(np.arange(h['H'])+.5)*(b[3]-b[1])/h['H'];lo=b[0]+(np.arange(h['W'])+.5)*(b[2]-b[0])/h['W'];LO,LA=np.meshgrid(lo,la);import cv2;S=np.zeros((len(h['h']),h['H'],h['W']));V=np.zeros((h['H'],h['W']))
@@ -48,14 +48,17 @@ def rapidrain(git,h): # OLF-Rapid's rain of the same start hour, if its run is s
         for n,x in enumerate(h['h']):r=g(jpg(D['R'][int(x)]));S[n]+=w*np.where(r<5,0,.036*np.exp(np.log(3000)*r/255))
     return S/np.maximum(V,.01)
 LEV={'E35':('E','E',35,35),'E50':('E','E',50,50),'R1':('R','R',1,1),'R10':('R','R',10,10),'turn':('U','ML',75,6),'strong turn':('U','ML',150,10),'hail':('I','I',10,10),'big hail':('I','I',25,25)}
-def compare(h,F,S,ok,R=None):
+def onto(F,h,b): # maps of box h on the grid of box b
+    import cv2;la=b['box'][3]-(np.arange(b['H'])+.5)*(b['box'][3]-b['box'][1])/b['H'];lo=b['box'][0]+(np.arange(b['W'])+.5)*(b['box'][2]-b['box'][0])/b['W'];LO,LA=np.meshgrid(lo,la);X=(LO-h['box'][0])/(h['box'][2]-h['box'][0])*h['W']-.5;Y=(h['box'][3]-LA)/(h['box'][3]-h['box'][1])*h['H']-.5
+    return [cv2.remap(np.asarray(f,np.float32),X.astype(np.float32),Y.astype(np.float32),cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE) for f in F]
+def compare(h,F,S,ok,R=None): # R: rain of other runs at the same place and time, by name
     from scipy.ndimage import uniform_filter;n=max(int(round(30/h['mi'])),3);o=[];fss=lambda a,b:(lambda p,q:1-((p-q)**2).mean()/max((p*p+q*q).mean(),1e-9))(uniform_filter(a*1.,n),uniform_filter(b*1.,n)) # match of the amounts of storm within 30 miles: 1 perfect
     for i,x in enumerate(h['h']):
         r={'h':x,'seen':round(float(ok[i].mean()),2)}
         for k,(a,b,u,v) in LEV.items():
             p,q=(F[a][i]>=u)&ok[i],(S[b][i]>=v)&ok[i];r[k]=[int(p.sum()),int(q.sum())]+([round(fss(p,q),3)] if p.any() or q.any() else [])
-        if R is not None:
-            for k,v in(('rapid R1',1),('rapid R10',10)):p,q=(R[i]>=v)&ok[i],(S['R'][i]>=v)&ok[i];r[k]=[int(p.sum()),int(q.sum())]+([round(fss(p,q),3)] if p.any() or q.any() else [])
+        for nm,Q in (R or {}).items():
+            for k,v in((nm+' R1',1),(nm+' R10',10)):p,q=(np.nan_to_num(Q[i])>=v)&ok[i],(S['R'][i]>=v)&ok[i];r[k]=[int(p.sum()),int(q.sum())]+([round(fss(p,q),3)] if p.any() or q.any() else [])
         f=lambda z:uniform_filter(np.clip(z-20,0,35)*ok[i],3);a,b=f(F['E'][i]),f(S['E'][i])
         if (a>8).sum()>30 and (b>8).sum()>30: # by how much the storms would have to be moved to lie best on what was seen: miles to the east and to the north
             A=np.fft.rfft2(a-a.mean());B=np.fft.rfft2(b-b.mean());c=np.fft.irfft2(B*np.conj(A),a.shape);m=int(round(75/h['mi']));c=np.roll(c,(m,m),(0,1))[:2*m+1,:2*m+1];j,k=np.unravel_index(c.argmax(),c.shape);nb=np.sqrt((a-a.mean()).std()*1.)*1;r['shift']=[round(float((k-m)*h['mi'])),round(float((m-j)*h['mi'])),round(float(c[j,k]/max(np.sqrt(((a-a.mean())**2).sum()*((b-b.mean())**2).sum()),1e-9)),2),round(float(c[m,m]/max(np.sqrt(((a-a.mean())**2).sum()*((b-b.mean())**2).sum()),1e-9)),2)]
@@ -71,8 +74,13 @@ def verify(g,W,most=6): # g: github.py. The boxes whose hours are over and that 
         if T+h['h'][-1]+.35>now:continue
         try:S,ok=seen(h,W+'dl/mrms')
         except Exception as e:print('NOTE storm box of %s not checked:'%n[12:25],repr(e)[:160]);continue
-        try:R=rapidrain(g.git,h)
-        except Exception as e:R=None;print('NOTE no rain of Rapid beside it:',repr(e)[:120])
+        R={}
+        try:
+            q=rapidrain(g.git,h)
+            if q is not None:R['rapid']=q
+        except Exception as e:print('NOTE no rain of Rapid beside it:',repr(e)[:120])
+        if h['kind']=='super' and n.replace('s.xz','.xz') in have: # is half a mile better than the storm box it lies in?
+            hb,Fb=unpk(g.libget(n.replace('s.xz','.xz')));R['box']=onto([Fb['R'][hb['h'].index(x)] for x in h['h']],hb,h)
         c=compare(h,F,S,ok,R);k+=1;raw[n.replace('said','seen')]=pk({**{q:h[q] for q in('kind','T','box','H','W','h','mi')},'f':SEE},{q:np.stack([code(q,a) for a in v]) for q,v in S.items()});rec.append({'id':t.strftime('%Y%m%d%H')+('s' if n.endswith('s.xz') else ''),'kind':h['kind'],'T':h['T'],'box':h['box'],'mi':h['mi'],'max':h['max'],'why':h['pick'].get('why'),'c':c})
         print('STORM BOX %s checked: '%n[12:25]+' | '.join('+%d h echoes over 35: %d said, %d seen, match %s; rain match %s (Rapid %s)'%(x['h'],*x['E35'][:2],(x['E35']+['-'])[2],(x['R1']+['-'])[2],(x.get('rapid R1',[0,0,'-'])+['-'])[2]) for x in c))
         for f in __import__('glob').glob(W+'dl/mrms/*'):os.remove(f)
@@ -132,7 +140,7 @@ def summary(C): # C: records of storms/checks -> lines: for each hour ahead how 
         q=[c for c in C if c['kind']==kind]
         for h in sorted({x['h'] for c in q for x in c['c']}):
             X=[x for c in q for x in c['c'] if x['h']==h];t=[]
-            for k in list(LEV)+['rapid R1','rapid R10']:
+            for k in list(LEV)+['rapid R1','rapid R10','box R1','box R10']:
                 Y=[x[k] for x in X if k in x];a,b=sum(y[0] for y in Y),sum(y[1] for y in Y);m=[y[2] for y in Y if len(y)>2]
                 if b>50 or a>50:t.append('%s %.2f/%.2f'%(k,a/max(b,1),np.mean(m) if m else 0))
             s=[x['shift'] for x in X if 'shift' in x and x['shift'][2]>.3];o.append('%s +%d h (%d boxes): said/seen and match: %s%s'%(kind,h,len(X),', '.join(t),' | storms should lie %+.0f mi east, %+.0f mi north'%(np.mean([z[0] for z in s]),np.mean([z[1] for z in s])) if len(s)>2 else ''))
