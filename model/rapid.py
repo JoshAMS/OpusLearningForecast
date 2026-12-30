@@ -489,6 +489,7 @@ def main():
         try:mem.rain.add(T,ff['rain']);q=mem.rain.apply(ff['rain']);say('rain of the first 12 hours %.2f mm, with learned amounts %.2f'%(ff['rain'][min(12,nh-1)].mean(),q[min(12,nh-1)].mean()));d0_=np.diff(ff['rain'],axis=0);x_=np.where(d0_>.02,np.clip(np.diff(q,axis=0)/np.maximum(d0_,.02),.3,1.6),1);f['snow'][k0+1:]=f['snow'][k0]+np.cumsum(np.maximum(np.diff(f['snow'][k0:],axis=0),0)*x_,0) if 'snow' in f else 0;ff['rain']=q;f['rain'][k0:]=f['rain'][k0]+q
         except Exception as e:say('NOTE learned rain amounts not used:',repr(e)[:160])
     own=seam(us)>.5;m=MT[TM];y,x=us.ll2ij(m[:,0],m[:,1]);k=(x>12)&(x<us.NX-13)&(y>12)&(y<us.NY-13)&np.isfinite(m[:,3])&np.isfinite(m[:,2]);k[k]&=own[np.rint(y[k]).astype(int),np.rint(x[k]).astype(int)];m,x,y=m[k],x[k],y[k]
+    allm=(m,x,y)
     if len(m)>NPT:q=np.argsort((np.rint(m[:,0]*7919)+np.rint(m[:,1]*104729))%9973)[:NPT];m,x,y=m[q],x[q],y[q]
     pt=lambda a:map_coordinates(np.asarray(a,float),[y,x],order=1);dz=(pt(f['z'])-m[:,2])*.0065;F=np.full((len(LEADS),3,len(m)),np.nan);C=np.zeros_like(F)
     td=lambda t,rh:(lambda q:243.5*q/(17.67-q))(np.log(np.clip(rh,2,100)/100)+17.67*t/(t+243.5))
@@ -503,6 +504,9 @@ def main():
             F[i]=[peak(pt(ff['T2'][l]),l,dz),pt(td(ff['T2'][l],ff['RH2'][l]))+dz*.3,peak(pt(np.hypot(ff['U10'][l],ff['V10'][l])),l,0*dz,True)]
             C[i]=[mem.field(v,l,(T+l)%24,m[:,0],m[:,1]) for v in range(3)]
     mem.add(T,m[:,0],m[:,1],F,C,**({'arm':int(on)} if LS else {}))
+    try: # what this run says at every station, for the library on GitHub: 8 hours of it, 2 in the runs that do not go on to 48 hours
+        import atstations;L_=[l for l in (LEADS if later(now) else (3,12)) if l<nh];r_=atpoints(us,ff,f,*allm,L_,mem,T);js(atstations.rapid(A,T,made,L_,allm[0],r_.pop('z'),r_.pop('swe'),r_),'st1');say('at %d stations: %d KB for the library'%(len(allm[0]),sz('st1_%s.json'%A)))
+    except Exception as e:say('NOTE station forecasts not kept:',repr(e)[:200])
     s4=lambda a:cv2.resize(a.astype(np.float32),(us.NX,us.NY),interpolation=cv2.INTER_LINEAR);la,lo=us.LA[4::8,4::8],us.LO[4::8,4::8]
     for l in range(nh):
         c=[s4(mem.field(v,max(l,1),(T+l)%24,la,lo))*min(l/2,1) for v in range(3)];t=ff['T2'][l];d=td(t,ff['RH2'][l])+c[1];t=t+c[0];d=np.minimum(d,t);ff['T2'][l]=t;ff['RH2'][l]=np.clip(100*np.exp(17.67*d/(d+243.5)-17.67*t/(t+243.5)),2,100);w=np.hypot(ff['U10'][l],ff['V10'][l]);g=np.clip((w+c[2])/np.maximum(w,.5),.6,1.6);ff['U10'][l]*=g;ff['V10'][l]*=g
@@ -572,8 +576,12 @@ def go():
     if g is None or (g['stopped'] or 99)<40:raise RuntimeError('no second day')
     n=min(len(g['hours']),int(g['stopped'] or 999)-HR);H=[int(h) for h in g['hours'][:n]];say('hours %d to %d'%(H[0],H[-1]))
     dayfile(g,us,T,W+'out/rday2_%s.json'%A);hand({'T':T,'made':made,'day2':rd('rday2')},2,A,say)
+    mem=Learn(rd('rmem'))
+    try: # hours 30 to 48 at the stations of the first day, for the library
+        import atstations;u_=atstations.unpack(json.load(open(W+'out/st1_%s.json'%A)));m_=np.stack([u_['la'],u_['lo'],u_['el']],1);y_,x_=us.ll2ij(m_[:,0],m_[:,1]);L_=[l for l in(30,36,42,48) if H[0]<l<=H[-1]];q_=np.asarray(g['rain'],float);r_=atpoints(us,{**g,'rain':q_-q_[0]+Z['rain'][min(HR-24,len(Z['rain'])-1)]},g,m_,x_,y_,L_,mem,T,first=HR);d_=json.dumps(atstations.rapid(A,T,made,L_,m_,r_.pop('z'),r_.pop('swe'),r_,2));open(W+'out/st2_%s.json'%A,'w').write(d_);say('second day at %d stations: %d KB for the library'%(len(m_),len(d_)//1024))
+    except Exception as e:say('NOTE station forecasts of the second day not kept:',repr(e)[:200])
     # the maps for the page, hours 24 to 48: what was learned for hour 24 stays in, and the rain of the mountains
-    mem=Learn(rd('rmem'));s4=lambda a:cv2.resize(a.astype(np.float32),(us.NX,us.NY),interpolation=cv2.INTER_LINEAR);la,lo=us.LA[4::8,4::8],us.LO[4::8,4::8];td=lambda t,rh:(lambda q:243.5*q/(17.67-q))(np.log(np.clip(rh,2,100)/100)+17.67*t/(t+243.5));nk=HR-24+1 # hours of the first day that are used again
+    s4=lambda a:cv2.resize(a.astype(np.float32),(us.NX,us.NY),interpolation=cv2.INTER_LINEAR);la,lo=us.LA[4::8,4::8],us.LO[4::8,4::8];td=lambda t,rh:(lambda q:243.5*q/(17.67-q))(np.log(np.clip(rh,2,100)/100)+17.67*t/(t+243.5));nk=HR-24+1 # hours of the first day that are used again
     ff={k:np.concatenate([Z[k][:nk],np.asarray(g[k][1:n],np.float32)]) for k in('T2','RH2','U10','V10','SLP','T850')}
     for i,h in enumerate(H[1:],nk):
         c=[s4(mem.field(v,24,(T+h)%24,la,lo))*SH2[v] for v in range(3)];t=ff['T2'][i];x=td(t,ff['RH2'][i])+c[1];t=t+c[0];x=np.minimum(x,t);ff['T2'][i]=t;ff['RH2'][i]=np.clip(100*np.exp(17.67*x/(x+243.5)-17.67*t/(t+243.5)),2,100);w=np.hypot(ff['U10'][i],ff['V10'][i]);y=np.clip((w+c[2])/np.maximum(w,.5),.6,1.6);ff['U10'][i]*=y;ff['V10'][i]*=y
@@ -582,6 +590,14 @@ def go():
     r0=Z['rain'][:nk];ff['rain']=np.concatenate([r0,r0[-1]+np.cumsum(dr,0)]);m=len(ff['T2']);ff.update(hours=np.arange(m),z=us.fixed()['z']);k=export(ff,us,us.L,T+24,made,W+'out/rapid2_%s.json'%A)
     jump={v:round(float(np.sqrt(np.mean((ff[v][nk]-ff[v][nk-1])[20:-20,20:-20]**2))),2) for v in('T2','U10','SLP')};usual={v:round(float(np.sqrt(np.mean((ff[v][nk+1]-ff[v][nk])[20:-20,20:-20]**2))),2) for v in jump};say('change over the seam hour',jump,'the hour after',usual,'| rain of the second day %.2f mm'%(ff['rain'][-1]-ff['rain'][0]).mean())
     say('READY TO SAVE 48 h, %.0f s'%(time.time()-t0),iso(T),'to +%d h, maps %d KB'%(24+m-1,k//1024))
+def atpoints(us,ff,f,m,x,y,L_,mem,T,first=0): # the forecast at the stations m for the hours L_; ff: fields after the start, f: the run as it came out (its first hour is hour "first")
+    from scipy.ndimage import map_coordinates
+    pt=lambda a:map_coordinates(np.asarray(a,float),[y,x],order=1);z=pt(f['z']);h=m[:,2];td=lambda t,rh:(lambda q:243.5*q/(17.67-q))(np.log(np.clip(rh,2,100)/100)+17.67*t/(t+243.5));k0=list(f['hours']).index(0) if first==0 and 0 in list(f['hours']) else 0;o={k:[] for k in 'T D Ts T8 P R Sn S U V cl pb lw cT cD cS'.split()}
+    for l in L_:
+        i=l-first;C=f['columns'][min(int(round(i/3)),len(f['columns'])-1)];t=pt(ff['T2'][i]);w=pt(np.hypot(ff['U10'][i],ff['V10'][i]));c=[mem.field(v,min(l,24),(T+l)%24,m[:,0],m[:,1]) for v in range(3)]
+        g=lambda k,q=1:pt(f[k][k0+i])*q if k in f and f[k] is not None else np.full(len(m),np.nan)
+        for k,v in dict(T=us.on_peaks(t,C,f['z'],z,y,x,h),D=pt(td(ff['T2'][i],ff['RH2'][i]))+(z-h)*.0065*.3,Ts=g('Tskin'),T8=pt(ff['T850'][i]),P=pt(ff['SLP'][i]),R=pt(ff['rain'][i]),Sn=g('snow'),S=us.on_peaks(w,C,f['z'],z,y,x,h,True),U=pt(ff['U10'][i]),V=pt(ff['V10'][i]),cl=g('cloud'),pb=g('pbl'),lw=g('lwdown'),cT=c[0],cD=c[1],cS=c[2]).items():o[k].append(v)
+    return {**{k:np.array(v) for k,v in o.items()},'z':z,'swe':pt(f['swe'][k0]) if 'swe' in f and f['swe'] is not None else np.full(len(m),0.)}
 HKEEP,HKEEP2=12,3 # hourly runs and 48-hour runs that the page can still open
 def writes(fn,q=''): # q='2': the way to 48 hours. fn: saved answer of db_list on the page's collection "us". Prints the files arguments for db_write_files: the pieces first, the record that names them last
     A=os.environ['AREA'];U={}

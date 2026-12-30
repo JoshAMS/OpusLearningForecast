@@ -121,13 +121,17 @@ What stations measured, kept by the runs of OpusLearningForecast to test changes
 
 * `stations/YYYY-MM-DD.xz`: about 3,400 airport stations in and around the United States, every hour (from NOAA's public observation files).
 * `page/YYYY-MM-DD.xz`: the hourly reports and radar pictures that were on the forecast page, one JSON record a line.
+* `forecasts/rapid`: what every OLF-Rapid run said at these stations (temperature, dew point, wind, pressure, rain, snow, cloud, warmth of the ground and a mile up, and what learned corrections added), one record for each strip, named after the day the run started. `atstations.unpack(record)` opens one.
+* `forecasts/world`, `forecasts/twoweeks`: the long runs at 860 places of the world.
+* `checks`: for each day the misses of OLF-Rapid, sorted by region, part of the day, hours ahead and situation (calm, windy, ridge, valley, snow, clear, cloudy, inversion, wet). `atstations.load`, `atstations.patterns`.
 
 Both are xz files. To read them in Python: `from library import stations, page`, then `stations('2026-12-28')` gives {hour: table} with the columns lat, lon, height (m), temperature, dew point (C), wind to the east and north (m/s), sea-level pressure, altimeter (mb), rain in the hour before (mm), weather code, minutes from the hour; missing values are nan.
 """
 LPY="""import lzma,json,numpy as np
 SC=np.array([100,100,1,10,10,10,10,10,10,10,1,1])
-def stations(day,folder='stations'):
-    b=lzma.open('%s/%s.xz'%(folder,day)).read();n=int.from_bytes(b[:4],'little');H=json.loads(b[4:4+n]);p=4+n;o={}
+def stations(day,folder='stations'):return unpack_stations(open('%s/%s.xz'%(folder,day),'rb').read())
+def unpack_stations(b):
+    b=lzma.decompress(b);n=int.from_bytes(b[:4],'little');H=json.loads(b[4:4+n]);p=4+n;o={}
     for h,k in H:a=np.frombuffer(b,'<i2',12*k,p).reshape(12,k).T.astype(float);p+=24*k;o[h]=np.where(a==-32768,np.nan,a/SC)
     return o
 def page(day,folder='page'):return [json.loads(l) for l in lzma.open('%s/%s.xz'%(folder,day),'rt')]
@@ -137,56 +141,74 @@ def pack_stations(T): # {hour of the day: table as metar.fetch gives it} -> byte
     SC=np.array([100,100,1,10,10,10,10,10,10,10,1,1]);H=json.dumps([[int(h),len(T[h])] for h in sorted(T)]).encode();b=len(H).to_bytes(4,'little')+H
     for h in sorted(T):a=np.asarray(T[h],float)*SC;b+=np.where(np.isfinite(a),np.clip(np.rint(np.nan_to_num(a)),-32767,32767),-32768).astype('<i2').T.tobytes()
     return lzma.compress(b,preset=9)
-def library(rows=(),tables=None,tries=6): # adds to the library. rows: records of the page's reports {id, data}; tables: {day: {hour: table}}. -> ids of the page's reports that are safely there now
+def library(rows=(),tables=None,more=None,tries=8,raw=None): # adds to the library. rows: records of the page's reports {id, data}; tables: {day: {hour: table}}; more: {folder: [records with an id that starts with YYYYMMDD]}; raw: {name: bytes}. -> ids of the page's reports that are safely there now
     import lzma
-    start();D={}
-    for r in rows:D.setdefault('%s-%s-%s'%(r['id'][:4],r['id'][4:6],r['id'][6:8]),{})[r['id']]={'id':r['id'],**r['data']}
-    blob=lambda ref,n:subprocess.run(['git','-C',G,'cat-file','blob','%s:%s'%(ref,n)],capture_output=True,timeout=120).stdout;R='refs/remotes/origin/'+LB
+    start();D={};put=lambda F,r:D.setdefault('%s/%s-%s-%s.xz'%(F,r['id'][:4],r['id'][4:6],r['id'][6:8]),{}).__setitem__(r['id'],r)
+    for r in rows:put('page',{'id':r['id'],**r['data']})
+    for F,L in (more or {}).items():
+        for r in L:put('forecasts/'+F,r)
+    R='refs/remotes/origin/'+LB;lines=lambda b:{x['id']:x for x in map(json.loads,lzma.decompress(b).decode().splitlines())}
     for k in range(tries):
-        old=''
-        if git('ls-remote','origin','refs/heads/'+LB):git('fetch','-q','--depth','1','--filter=blob:none','origin','+refs/heads/%s:%s'%(LB,R));old=git('rev-parse',R)
+        old=libref()
         ix={'GIT_INDEX_FILE':G+'/.git/olf_lib'}
         if os.path.exists(ix['GIT_INDEX_FILE']):os.remove(ix['GIT_INDEX_FILE'])
         if old:git('read-tree',old,env=ix)
         had=set(git('ls-files',env=ix).split()) if old else set();new={}
-        for d,q in D.items():
-            n='page/%s.xz'%d
+        for n,q in D.items():
             if n in had:
-                b=blob(old,n)
+                b=libget(n)
                 if not b:raise RuntimeError('a day of the library could not be read: '+n)
-                was={x['id']:x for x in map(json.loads,lzma.decompress(b).decode().splitlines())}
-                if set(q)<=set(was):continue
-                q={**q,**was}
+                was=lines(b)
+                if all(i in was and (was[i]==q[i] or n.startswith('page/')) for i in q):continue
+                q={**was,**q} if not n.startswith('page/') else {**q,**was}
             new[n]=lzma.compress('\n'.join(json.dumps(q[i],separators=(',',':')) for i in sorted(q)).encode(),preset=9)
         for d,T in (tables or {}).items():
             n='stations/%s.xz'%d
             if n not in had:new[n]=pack_stations(T)
+        new.update({n:b for n,b in (raw or {}).items() if b})
         if new:
             new.update({'README.md':LREAD.encode(),'library.py':LPY.encode()})
+            if os.path.exists(W+'atstations.py'):new['atstations.py']=open(W+'atstations.py','rb').read()
             for n,b in new.items():f=G+'/.git/olf_one';open(f,'wb').write(b);git('update-index','--add','--cacheinfo','100644,%s,%s'%(git('hash-object','-w','--no-filters',f),n),env=ix)
             names=set(git('ls-files',env=ix).split());assert had<=names,'the library would lose files'
-            c=git('commit-tree',git('write-tree','--missing-ok',env=ix),'-m','Measured weather, up to '+max(n[-13:-3] for n in names if n.endswith('.xz')))
-            try:git('push','-q','--force-with-lease=refs/heads/%s:%s'%(LB,old),'origin','%s:refs/heads/%s'%(c,LB));old=c
+            c=git('commit-tree',git('write-tree','--missing-ok',env=ix),'-m','Measured weather and what OLF said, up to '+max(re.search(r'\d{4}-\d\d-\d\d',n)[0] for n in names if n.endswith('.xz')))
+            try:git('push','-q','--force-with-lease=refs/heads/%s:%s'%(LB,old),'origin','%s:refs/heads/%s'%(c,LB))
             except RuntimeError as e:
                 if k==tries-1:raise
-                time.sleep(random.uniform(2,8));continue
+                time.sleep(random.uniform(2,10));continue
         safe=set()
-        for d in D:
-            b=blob(old,'page/%s.xz'%d)
-            if b:safe|={json.loads(l)['id'] for l in lzma.decompress(b).decode().splitlines()}
-        print('LIBRARY %d new files, %d days of stations, %d days of page reports'%(max(len(new)-2,0),sum(n.startswith('stations/') for n in had|set(new)),sum(n.startswith('page/') for n in had|set(new))));return safe
-def days(): # the full station tables of yesterday and the day before, if the library lacks them (NOAA keeps them for a few days only)
-    import metar
-    start();H0=dt.datetime(1970,1,1);have=''
-    if git('ls-remote','origin','refs/heads/'+LB):git('fetch','-q','--depth','1','--filter=blob:none','origin','+refs/heads/%s:refs/remotes/origin/%s'%(LB,LB));have=git('ls-tree','-r','--name-only','refs/remotes/origin/'+LB)
-    T={};now=dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
-    for b in(1,2):
-        d=dt.datetime(now.year,now.month,now.day)-dt.timedelta(days=b);n=d.strftime('%Y-%m-%d')
-        if 'stations/%s.xz'%n in have:continue
+        if rows:
+            libref()
+            for n in D:
+                if n.startswith('page/'):b=libget(n);safe|=set(lines(b)) if b else set()
+        A_=had|set(new);print('LIBRARY %d files written; days there: %s'%(len([n for n in new if n.endswith('.xz')]),', '.join('%s %d'%(F,sum(n.startswith(F+'/') for n in A_)) for F in('stations','page','forecasts/rapid','forecasts/world','forecasts/twoweeks','checks'))));return safe
+def libref(): # the newest state of the library, names only
+    if not git('ls-remote','origin','refs/heads/'+LB):return ''
+    git('fetch','-q','--depth','1','--filter=blob:none','origin','+refs/heads/%s:refs/remotes/origin/%s'%(LB,LB));return git('rev-parse','refs/remotes/origin/'+LB)
+def libget(n):return subprocess.run(['git','-C',G,'cat-file','blob','refs/remotes/origin/%s:%s'%(LB,n)],capture_output=True,timeout=120).stdout
+def days(): # the full station tables of yesterday and the day before, if the library lacks them (NOAA keeps them for a few days only), and the check of what Rapid had said for them
+    import metar,lzma
+    start();H0=dt.datetime(1970,1,1);have=set(git('ls-tree','-r','--name-only',libref()).split()) if libref() else set();T={};now=dt.datetime.now(dt.timezone.utc).replace(tzinfo=None);Y=[dt.datetime(now.year,now.month,now.day)-dt.timedelta(days=b) for b in(1,2)];N=lambda d:d.strftime('%Y-%m-%d')
+    for b,d in enumerate(Y):
+        if 'stations/%s.xz'%N(d) in have:continue
         h=int((d-H0).total_seconds()//3600);M=metar.fetch(h,h+23,W+'dl/metar')
-        if len(M)>=(20 if b==1 else 6):T[n]={k-h:v for k,v in M.items()}
+        for _ in range(3):
+            for k in range(h,h+24):
+                if k not in M:M.update(metar.fetch(k,k,W+'dl/metar'))
+        if len(M)>=(20 if b==0 else 6):T[N(d)]={k-h:v for k,v in M.items()}
     if T:library((),T)
-    else:print('LIBRARY nothing new')
+    import atstations as at;ns={};exec(LPY.split('def page')[0],ns);have=set(git('ls-tree','-r','--name-only',libref()).split());raw={}
+    for d in Y:
+        n='checks/%s.xz'%N(d)
+        if n in have or 'stations/%s.xz'%N(d) not in have:continue
+        R=[x for b in(0,1,2) for m in['forecasts/rapid/%s.xz'%N(d-dt.timedelta(days=b))] if m in have for x in map(json.loads,lzma.decompress(libget(m)).decode().splitlines())]
+        if not R:continue
+        S,u=at.day(N(d),ns['unpack_stations'](libget('stations/%s.xz'%N(d))),R);print('CHECK of %s: %d hours of forecasts against the stations'%(N(d),u))
+        if u:raw[n]=at.save(S)
+    if raw:library(raw=raw)
+    C=sorted(n for n in have|set(raw) if n.startswith('checks/'))[-60:];D=[at.load(raw.get(n) or libget(n)) for n in C]
+    if len(D)>=3:
+        for t in at.patterns(D):print('PATTERN',t)
 def main():
     P=sys.argv[1];x=json.load(open(NOTE_));S={n:f for n,f in x['set'].items() if os.path.exists(f)}
     for n in {'us':['us_mem.json'],'alaska':['ak_hand.json','ak_twin.json'],'long':['long_mem.json'],'w':['rmem_w.json'],'m':['rmem_m.json'],'e':['rmem_e.json']}.get(P,[]):
@@ -198,6 +220,11 @@ if __name__=='__main__':
     if sys.argv[1] in('world','us','long','alaska'):
         try:archive(sys.argv[1])
         except Exception as e:print('NOTE the full run was not kept on GitHub:',repr(e)[:300])
+    if sys.argv[1] in('w','m','e','world','long'):
+        try:
+            import atstations;q=atstations.records(sys.argv[1],W)
+            if any(q.values()):library(more=q)
+        except Exception as e:print('NOTE station forecasts not put into the library:',repr(e)[:300])
     if sys.argv[1]=='world':
         try:days()
         except Exception as e:print('NOTE the library of measured weather got nothing new:',repr(e)[:300])
