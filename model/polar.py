@@ -77,6 +77,9 @@ def add(o,bg,oc,at,LV,t,S,bias,wide=1.): # o: the list of reports of oi.py. Ever
     LP=np.log(LV);NL=len(LV);G=9.80665;R=287.04;msg=[];eye=np.eye(NL);J=_wt();lev=np.array(J['lev'],float);TL=np.stack([oc.onp(bg['T'],bg['lnps'],p,True) for p in lev])
     lay=(eye[1:]-eye[:-1])*(G/R)/(LP[:-1]-LP[1:])[:,None];mid=(LP[1:]+LP[:-1])/2 # layer mean temperature from heights
     if 'top' not in bias:[bias.pop(k) for k in list(bias) if k.split('_')[1] in('9','10','11')];bias['top']=1 # learned while the layers above 30 hPa could not be corrected
+    if 'v3' not in bias: # until 30 Dec 2026 a cold model was taken for a drift of the instruments: 0.7 K had piled up, and the satellites cooled the air above 6 km all over the world. The offsets of the training were right within 0.2 K
+        for k in list(bias):bias.pop(k)
+        bias['top']=bias['v3']=1
     tab=S.get('a')
     if tab is not None:
         x=tab[np.abs(tab[:,0]-t)<=1.5]
@@ -88,10 +91,10 @@ def add(o,bg,oc,at,LV,t,S,bias,wide=1.): # o: the list of reports of oi.py. Ever
                 b=np.array([w[min(k,len(w)-1)]['b'].get(str(s),np.nan)+bias.get('%d_%d_%d'%(s,c,k),0.) for s,k in zip(sa,g)]);d=y-hx-b;ok=np.isfinite(d)&(y>150)&(y<300)&(sea|(c>6))&(np.abs(d)<lim*1.8*wide)
                 if c==6:ok&=at(np.exp(bg['lnps']),la,lo)>8e4
                 if ok.sum()<200:continue
-                for s in np.unique(sa[ok]): # the instruments drift slowly: a tenth of what is left over is learned each time
+                for s in np.unique(sa[ok]): # the instruments drift slowly: a little of what is left over is learned each time, never much, for it may be the model that is off
                     for k in range(4):
                         q=ok&(sa==s)&(g==k)
-                        if q.sum()>150:z='%d_%d_%d'%(s,c,k);bias[z]=round(bias.get(z,0.)+.08*float(np.median(d[q])),3)
+                        if q.sum()>150:z='%d_%d_%d'%(s,c,k);bias[z]=round(float(np.clip(.97*bias.get(z,0.)+.03*np.clip(np.median(d[q]),-.5,.5),-.15,.15)),4)
                 u,i=np.unique(box[ok],return_inverse=True);cnt=np.bincount(i);av=lambda v:np.bincount(i,v[ok])/cnt;r=np.radians(lo);la1=av(la);lo1=np.degrees(np.arctan2(av(np.sin(r)),av(np.cos(r))));d1=av(d);gm=np.bincount(i,g[ok])/cnt;w1=W_[np.clip(np.rint(gm).astype(int),0,3)]
                 # weights on the levels of the training -> weights on our layers; what lies above the top stays as the forecast has it
                 M=np.zeros((len(lev),NL-1));
