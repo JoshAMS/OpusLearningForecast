@@ -36,7 +36,8 @@ def prune(names,rd): # files of runs that the lists no longer name. rd: reads on
     ok|={'data/arch/S'+v[:13].translate(str.maketrans('','','-T'))+'.json' for v in S};ok|={'old/us_%s.json'%u['id'] for u in U}|{'old/r_%s.json'%u['id'] for u in U if u.get('r')}
     A=L('us/ak','runs');ok|={'old/ak_%s.json'%x['id'] for x in A}
     for q in(sn,sn.get('prev') or {}):ok|={'data/arch/P%s_%d.json'%(q['id'],i) for i in range(q['hours'])} if q.get('id') else set()
-    have=lambda n:R if re.match(r'data/arch/\d',n) else LR if n.startswith('data/arch/L') else S if n.startswith('data/arch/S') else sn if n.startswith('data/arch/P') else A if n.startswith('old/ak_') else U
+    ok|={'data/arch/%s_%d.json'%(h['id'],i) for a in'wme' for q in('','2') for h in L('us/rmeta%s_%s'%(q,a),'hist') for i in range(h['parts'])} # Rapid's runs of the last hours
+    have=lambda n:n not in ok and bool(L('us/rmeta'+('2' if n[12:13]=='2' else '')+'_'+n[11:12],'hist')) if n.startswith('data/arch/R') else R if re.match(r'data/arch/\d',n) else LR if n.startswith('data/arch/L') else S if n.startswith('data/arch/S') else sn if n.startswith('data/arch/P') else A if n.startswith('old/ak_') else U
     return [n for n in names if re.match(r'(data/arch/|old/)',n) and n not in ok and have(n)]
 def readme(rd,names,rap):
     E=lambda s:(dt.datetime.strptime(s[:19],'%Y-%m-%dT%H:%M:%S')).replace(tzinfo=dt.timezone.utc)

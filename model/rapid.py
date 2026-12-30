@@ -582,6 +582,7 @@ def go():
     r0=Z['rain'][:nk];ff['rain']=np.concatenate([r0,r0[-1]+np.cumsum(dr,0)]);m=len(ff['T2']);ff.update(hours=np.arange(m),z=us.fixed()['z']);k=export(ff,us,us.L,T+24,made,W+'out/rapid2_%s.json'%A)
     jump={v:round(float(np.sqrt(np.mean((ff[v][nk]-ff[v][nk-1])[20:-20,20:-20]**2))),2) for v in('T2','U10','SLP')};usual={v:round(float(np.sqrt(np.mean((ff[v][nk+1]-ff[v][nk])[20:-20,20:-20]**2))),2) for v in jump};say('change over the seam hour',jump,'the hour after',usual,'| rain of the second day %.2f mm'%(ff['rain'][-1]-ff['rain'][0]).mean())
     say('READY TO SAVE 48 h, %.0f s'%(time.time()-t0),iso(T),'to +%d h, maps %d KB'%(24+m-1,k//1024))
+HKEEP,HKEEP2=12,3 # hourly runs and 48-hour runs that the page can still open
 def writes(fn,q=''): # q='2': the way to 48 hours. fn: saved answer of db_list on the page's collection "us". Prints the files arguments for db_write_files: the pieces first, the record that names them last
     A=os.environ['AREA'];U={}
     if fn!='none' and os.path.exists(fn):
@@ -589,12 +590,17 @@ def writes(fn,q=''): # q='2': the way to 48 hours. fn: saved answer of db_list o
             try:d=json.loads(l)
             except Exception:continue
             if 'id' in d:U[d['id']]=d
-    old=(U.get('rmeta%s_%s'%(q,A)) or {}).get('data') or {};sl='b' if old.get('slot')=='a' else 'a';t=open(W+'out/rapid%s_%s.json'%(q,A)).read();D=json.loads(t);P=[t[i:i+228000] for i in range(0,len(t),228000)];o=lambda p,f:{'op':'set','path':'us/'+p,'file_path':W+'out/'+f,**({'ifVersion':U[p]['version']} if p in U else {})};X=[]
-    for i,p in enumerate(P):n='r%s_%s_%s%d'%(q,A,sl,i);json.dump({'made':D['made'],'i':i,'s':p},open(W+'out/'+n+'.json','w'));X.append(o(n,n+'.json'))
+    old=(U.get('rmeta%s_%s'%(q,A)) or {}).get('data') or {};t=open(W+'out/rapid%s_%s.json'%(q,A)).read();D=json.loads(t);P=[t[i:i+228000] for i in range(0,len(t),228000)];o=lambda p,f:{'op':'set','path':'us/'+p,'file_path':W+'out/'+f,**({'ifVersion':U[p]['version']} if p in U else {})};X=[]
+    # every run lies under a name of its own in the collection "arch" (R...), written once; the list "hist" names those of the last hours, newest first. What falls off the list is deleted
+    tf=W+'out/rh_%s%s.json'%(A,q);tried=json.load(open(tf)) if os.path.exists(tf) else [];rid='R%s%s_%d'%(A,q,int(time.time()));json.dump(tried+[[rid,len(P)]],open(tf,'w'))
+    for i,p in enumerate(P):n='%s_%d'%(rid,i);json.dump({'made':D['made'],'i':i,'s':p},open(W+'out/rh_'+n+'.json','w'));X.append({'op':'set','path':'arch/'+n,'file_path':W+'out/rh_'+n+'.json'})
     for i in range(0,len(X),4):print('CALL',i//4+1,json.dumps(X[i:i+4]))
     try:x=json.load(open(W+'out/rmem_%s.json'%A))['rain'];hr=x['rv'] if x.get('rh') and not q else None # the rain scores of Rapid and HRRR, for the page
     except Exception:hr=None
-    json.dump({'area':A,'t0':D['t0'],'made':D['made'],'done':dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'parts':len(P),'slot':sl,**({'hr':hr} if hr else {})},open(W+'out/rmeta%s_%s.json'%(q,A),'w'));print('LAST CALL',json.dumps([o('rmeta%s_%s'%(q,A),'rmeta%s_%s.json'%(q,A))]))
+    H=[h for h in old.get('hist') or [] if h.get('id') and h['id']!=rid];again=[h for h in H if h['t0']==D['t0']];H=[{'id':rid,'t0':D['t0'],'made':D['made'],'parts':len(P)}]+[h for h in H if h['t0']!=D['t0']];H.sort(key=lambda h:h['t0'],reverse=True);K=HKEEP2 if q else HKEEP
+    json.dump({'area':A,'t0':D['t0'],'made':D['made'],'done':dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'parts':len(P),'id':rid,'hist':H[:K],**({'hr':hr} if hr else {})},open(W+'out/rmeta%s_%s.json'%(q,A),'w'));print('LAST CALL',json.dumps([o('rmeta%s_%s'%(q,A),'rmeta%s_%s.json'%(q,A))]))
+    known={h['id'] for h in H}
+    for id_,n in [(h['id'],h['parts']) for h in H[K:]+again]+[(a_,n_) for a_,n_ in tried if a_ not in known]:print('THEN',json.dumps([{'op':'delete','path':'arch/%s_%d'%(id_,i),'ifVersion':1} for i in range(n)]))
 if __name__=='__main__':
     if len(sys.argv)>2 and sys.argv[1]=='writes':
         try:import github;print=github.tee

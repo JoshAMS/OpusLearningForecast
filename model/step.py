@@ -430,8 +430,11 @@ def uswrites(f,g): # what the US machine saves. f, g: saved answers of db_list o
     json.dump({'run':u['run'],'an':u['an'],'made':u['made'],'done':in_(),'parts':len(P),'slot':su},open(W+'out/usmeta_%s.json'%su,'w'));C+=[X[i:i+4] for i in range(0,len(X),4)];end.append(o('meta','usmeta_%s.json'%su))
     try: # the detailed US maps of this run, as files beside the page: the runs of the last 3 days, and the 3-mile maps for the last two
         i_='%s'%u['made'][:16].translate(str.maketrans('','','-:T'));os.makedirs(W+'out/old',exist_ok=True);open(W+'out/old/us_%s.json'%i_,'w').write(t);RR=[]
+        def pc(m,k): # a piece of a Rapid run: they lie in a collection of their own, the copy on GitHub is the short way to them
+            try:import github;f=W+'out/rh_piece.json';github.one('data/arch/%s_%d.json'%(m['id'],k),f);return json.load(open(f))
+            except Exception as x:print('NOTE piece of Rapid not read:',repr(x)[:120]);return {}
         for a in'wme':
-            m=(U.get('rmeta_'+a) or {}).get('data') or {};p=[(U.get('r_%s_%s%d'%(a,m.get('slot'),k)) or {}).get('data') or {} for k in range(m.get('parts',0))]
+            m=(U.get('rmeta_'+a) or {}).get('data') or {};p=[pc(m,k) for k in range(m.get('parts',0))] if m.get('id') else []
             if p and all(z.get('made')==m['made'] for z in p) and -3<=(dt.datetime.strptime(u['an'][:19],'%Y-%m-%dT%H:%M:%S')-dt.datetime.strptime(m['t0'][:19],'%Y-%m-%dT%H:%M:%S')).total_seconds()/3600<=6:RR.append(json.loads(''.join(z['s'] for z in p)))
         files=[{'as':'old/us_%s.json'%i_,'path':W+'out/old/us_%s.json'%i_}]
         if RR:json.dump(RR,open(W+'out/old/r_%s.json'%i_,'w'),separators=(',',':'));files.append({'as':'old/r_%s.json'%i_,'path':W+'out/old/r_%s.json'%i_})
