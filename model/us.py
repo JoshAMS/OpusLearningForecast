@@ -151,7 +151,8 @@ def run(states,t0,surface_reports,hours=48,balloons=None,warm=6,sfc=None,cache=N
     for step in(dt_,dt_*.6): # a run that breaks off is tried once more with shorter steps
         if os.path.exists(tag+'.all'):os.remove(tag+'.all')
         if step!=dt_:log('regional run broke off, once more with shorter steps');f=open(tag+'.in','r+b');f.seek(44);f.write(f4([step]));f.close()
-        r=subprocess.run([exe,tag+'.in',tag+'.out']+[tag+'.all'],capture_output=True,text=True,env={**{k:v for k,v in os.environ.items() if k not in('LAM','TCV')},'OMP_NUM_THREADS':os.environ.get('OMP_NUM_THREADS','2'),'OMP_WAIT_POLICY':'passive',**(env or {})});log(r.stdout.strip()[-6000:]+r.stderr[-500:]);a=np.fromfile(tag+'.out','<f4').reshape(-1,1+len(NAMES)*NX*NY);n=len(a)
+        # what the world run has learned about the ground and calm nights counts as a factor on this model's own values
+        r=subprocess.run([exe,tag+'.in',tag+'.out']+[tag+'.all'],capture_output=True,text=True,env={**{k:('%.5g'%(float(v)*{'SKIN':8/12.999,'TAIL':4/8.4018}[k]) if k in('SKIN','TAIL') and os.environ.get('USRES','6')!='3' else v) for k,v in os.environ.items() if k not in('LAM','TCV')},'OMP_NUM_THREADS':os.environ.get('OMP_NUM_THREADS','2'),'OMP_WAIT_POLICY':'passive',**(env or {})});log(r.stdout.strip()[-6000:]+r.stderr[-500:]);a=np.fromfile(tag+'.out','<f4').reshape(-1,1+len(NAMES)*NX*NY);n=len(a)
         if out is None or n>len(out):out=a
         if r.returncode==0:break
         if r.returncode in(1,2,4):raise RuntimeError('regional model: code %d %s'%(r.returncode,r.stderr[-300:]))

@@ -395,7 +395,7 @@ def second(f,us,TH,MT,old,D=None,log=print): # what Rapid has learned goes on in
     except Exception as e:log('NOTE rain of the mountains not used on the second day:',repr(e)[:160])
     log('SECOND DAY share of what Rapid learned (temperature, dew point, wind) %s, from %.0f checks; largest change %.1f C; own: %s'%(' '.join('%.2f'%x for x in L.g),L.gs[0][2],big,say_));return L.out()
 # ---- one run ----
-USV=dict(SKIN=12.,CZIL=.1,TAIL=8.,AUT=1.,RS=1.) # the usual values in us.c
+USV=dict(SKIN=8.,CZIL=.1,TAIL=4.,AUT=1.,RS=1.) # the usual values in us.c
 def main():
     import us,metar;t0=time.time();say=lambda *a:print(*a,flush=True);A=us.AREA;now=dt.datetime.strptime(os.environ['NOW'],'%Y-%m-%dT%H:%M:%SZ') if os.environ.get('NOW') else dt.datetime.now(dt.timezone.utc).replace(tzinfo=None);CD=os.environ.get('CACHE') or W+'dl';os.makedirs(W+'out',exist_ok=True);made=now.strftime('%Y-%m-%dT%H:%M:%SZ')
     try: # room to spare

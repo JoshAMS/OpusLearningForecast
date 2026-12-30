@@ -147,11 +147,11 @@ static void lwrad(int n,float (*T)[NX],float (*p)[NX],float (*dp)[NX],float (*q)
 static inline float cosz(float la,float lo,float h){float de=-.40910f*cosf(6.2832f*(doy+10)/365.25f),b_=6.2832f*(doy-81)/364,eq=9.87f*sinf(2*b_)-7.53f*cosf(b_)-1.5f*sinf(b_),ha=((h+eq/60)/24+lo/360)*6.2832f-3.14159f;/* eq: minutes the sun is ahead of the clock */float c=sinf(la)*sinf(de)+cosf(la)*cosf(de)*cosf(ha);return MAX(c,0.f);}
 static inline float ozone(float u){return .118f*u/powf(1+138.6f*u,.805f)+.02118f*u/(1+.042f*u+.000323f*u*u);}
 static inline float vap(float w){return 2.9f*w/(powf(1+141.5f*w,.635f)+5.925f*w);} /* sunlight absorbed by w g/cm2 of vapour (Lacis and Hansen 1974) */
-static float P_LWC=0;/* .1: better afternoons, but calm nights 1 F warmer still: needs weaker mixing on calm nights first (tried 29 Dec 2026) */ static void radrow(int j,double every){static _Thread_local float T[L][NX],p[L][NX],dp[L][NX],q[L][NX],tc[L][NX],ts_[L][NX],net[L+1][NX];R1 olr,s,clear,xl_;for(int i=0;i<NX;i++)clear[i]=1;
+static float P_LWC=.1f;static void radrow(int j,double every){static _Thread_local float T[L][NX],p[L][NX],dp[L][NX],q[L][NX],tc[L][NX],ts_[L][NX],net[L+1][NX];R1 olr,s,clear,xl_;for(int i=0;i<NX;i++)clear[i]=1;
   FK S_ FI{float d=A[k+1]-A[k]+(B[k+1]-B[k])*ps[j][i],pp=A[k]+B[k]*ps[j][i]+d/2,x=expf(KAP*logf(pp*1e-5f)),t=th[j][k][i]*x;T[k][i]=t;p[k][i]=pp;dp[k][i]=d;q[k][i]=qv[j][k][i];
       float rh=qv[j][k][i]/qsm(t,pp),rc=pp>.85f*ps[j][i]?.90f:.80f,cf=rh>rc?1-sqrtf(MAX((1-rh)/(1-rc),0.f)):0.f;cf=MIN(cf,1.f);float w=qc[j][k][i],in=.05f*qsm(t,pp);/* thin cloud between the model's cells */w=MAX(w,cf*cf*MIN(in,2e-4f));cf=qc[j][k][i]>1e-5f?MAX(cf,.6f+.4f*MIN(qc[j][k][i]*1e4f,1.f)):cf;
       float f=fliq(t),m=d/GR,kl=1.66f*(f*95.f+(1-f)*45.f),x1=m*(kl*w+1.66f*6*qs[j][k][i]),tl=cf>.01f?-logf(1-MIN(cf,.999f)*(1-expf(-x1/cf))):0.f;tc[k][i]=tl;/* sunlight: optical depth */ts_[k][i]=m*(w*(f*150.f+(1-f)*60.f)+12*qs[j][k][i])*(cf>.01f?cf:0.f);}
-  R1 ts;S_ FI{ts[i]=Ts[j][i];}lwrad(NX,T,p,dp,q,tc,ts,net,glw[j],olr);
+  R1 ts;S_ FI{ts[i]=Ts[j][i];}lwrad(NX,T,p,dp,q,tc,ts,net,glw[j],olr);/* goes together with P_SKIN 8 (was 12) and P_TAIL 4 (was 8): tried on 5 cases of 28 and 29 Dec 2026, Colorado, Kansas, Arizona and the Carolinas, day and night */
   if(P_LWC>0)S_ FI{float t=T[L-1][i],e=P_LWC*MAX(SIG*t*t*t*t-glw[j][i],0.f);glw[j][i]+=e;float m=0;for(int k=L-1;k>=0&&p[k][i]>ps[j][i]-15000;k--)m+=dp[k][i];xl_[i]=m>0?e/m:0;}else memset(xl_,0,sizeof xl_);/* a clear, dry sky sends down more heat than the bands above give: 13 to 30 W/m2 against NOAA's analyses over Kansas and Arizona, 28 Dec 2026. The lowest 150 mb pay for it */
   R1 tau,wv;memset(tau,0,sizeof tau);memset(wv,0,sizeof wv);FK S_ FI{tau[i]+=ts_[k][i];wv[i]+=q[k][i]*dp[k][i]/GR*.1f*p[k][i]*1e-5f;}
   R1 sm_;memset(sm_,0,sizeof sm_);if(smo)FK S_ FI sm_[i]+=4.5e-6f*sk[j][k][i]*dp[k][i]/GR; /* smoke dims the sun */
@@ -162,7 +162,7 @@ static float P_LWC=0;/* .1: better afternoons, but calm nights 1 F warmer still:
 static float rnd_(float x){return x;}
 static void tri(int kt,float (*a)[NX],float (*b)[NX],float (*c)[NX],float (*x)[NX]){static _Thread_local float e[L][NX];S_ FI{e[kt][i]=c[kt][i]/b[kt][i];x[kt][i]/=b[kt][i];}
   for(int k=kt+1;k<L;k++)S_ FI{float d=1/(b[k][i]-a[k][i]*e[k-1][i]);e[k][i]=c[k][i]*d;x[k][i]=(x[k][i]-a[k][i]*x[k-1][i])*d;}for(int k=L-2;k>=kt;k--)S_ FI x[k][i]-=e[k][i]*x[k+1][i];}
-static float P_RN=0;/* night evaporation held down: helps deserts at sunset, but Colorado nights turn 3 F too dry (tried 29 Dec 2026) */ static float P_SKIN=12,P_CZIL=.1,P_TAIL=8,P_LAM=150,P_AUT=1,P_RS=1,P_CU=1;
+static float P_RN=0;/* night evaporation held down: helps deserts at sunset, but Colorado nights turn 3 F too dry (tried 29 Dec 2026) */ static float P_SKIN=8,P_CZIL=.1,P_TAIL=4,P_LAM=150,P_AUT=1,P_RS=1,P_CU=1;
 /* radar: in the hours before the start the rain that fell is known. Where the model rains less than the radar saw, the column is moistened and warmed as rain would; where it rains and the radar saw none, its cloud is dried out */
 static float (*rad_)[NY][NX],(*rnow)[NX],(*aloft)[NX],(*noecho)[NX],(*etop)[NX],(*dries)[NX],rwt=1,*slot_;static int nrad,nslot;static float rtail=0; /* hours after the start with radar */static A2 rmod,dewm,rwas;static float P_DEW=1,P_WDAY=1;static float P_RAD=1,P_VIR=1,P_SLOT=1,P_EVA=.7f,P_EVR=.3f,P_HEAT=.5f,P_WET=1200;
 /* with the radar pictures (echo.py) three kinds of "no rain at the ground" are told apart:
