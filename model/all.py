@@ -22,7 +22,7 @@ k=-1
 while TRY: # a run that fails is tried again on the 32-mile grid with the usual settings, then also without the satellite soundings
     k+=1;env_,how=TRY.pop(0)
     if k:print('REPAIR try %d:'%(k+1),how,flush=True)
-    L=open(W+'step%d.log'%k,'w+');r=subprocess.run(P('step.py','run'),stdout=L,stderr=subprocess.STDOUT,env={**os.environ,**env_}).returncode;L.seek(0);print('\n'.join(l for l in L.read().split('\n') if 'ECCODES' not in l)[-14000:],flush=True);print('step.py ended with code',r,'after %.0f s'%(time.time()-t),flush=True)
+    L=open(W+'step%d.log'%k,'w+');r=subprocess.run(P('step.py','run'),stdout=L,stderr=subprocess.STDOUT,env={**os.environ,**({'NOWLIVE':dt.datetime.fromtimestamp(t,dt.timezone.utc).strftime('%Y%m%d%H%M')} if k else {}),**env_}).returncode;L.seek(0);print('\n'.join(l for l in L.read().split('\n') if 'ECCODES' not in l)[-14000:],flush=True);print('step.py ended with code',r,'after %.0f s'%(time.time()-t),flush=True)
     if r==0:
         L.seek(0);DONE_='ALREADY DONE' in L.read();break
     L.seek(0)
