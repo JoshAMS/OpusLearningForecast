@@ -8,7 +8,7 @@ def tee(*a,**k): # stands in for print while "writes" lists its files, and notes
     print(*a,**k);t=' '.join(str(x) for x in a)
     try:
         if t.startswith('PAGE FILES'):
-            m=re.match(r'PAGE FILES files: (\[.*\]) remove: (\[.*\])$',t);SEEN_['set'].update({x['as']:x['path'] for x in json.loads(m[1])});SEEN_['rm']+=json.loads(m[2])
+            m=re.match(r'PAGE FILES files: (\[.*\]) remove: (\[.*\])$',t);SEEN_['set'].update({x['as']:x['path'] for x in json.loads(m[1]) if not x['as'].startswith('old/x_')});SEEN_['rm']+=json.loads(m[2])
         elif re.match(r'(CALL \d+|LAST CALL|THEN)',t) and '[' in t:
             for x in json.loads(t[t.index('['):]):
                 p='data/'+x['path']+'.json'

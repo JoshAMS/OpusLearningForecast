@@ -442,6 +442,19 @@ def writes(f,g=None,x3=None): # f: saved answer of db_list on the collection "co
     for i,c in enumerate(C):print('CALL',i+1,json.dumps(c))
     print('LAST CALL',json.dumps(end))
     if old:print('THEN, with db_write, ops:',json.dumps(old))
+def long_rapids(U,n=3): # the runs of OLF-Rapid that went on past their first day (every 4 hours), for the page: one file a run beside it, kept for 3 days. Taken from the copy on GitHub. -> files to add, files to take away, the new list
+    import github;old=((U.get('rold') or {}).get('data') or {}).get('runs',[]);age=lambda x:(dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)-dt.datetime.strptime(x['t0'][:19],'%Y-%m-%dT%H:%M:%S')).total_seconds()/86400
+    p=W+'out/rh_list.json';github.one('data/us/rarch.json',p);A=json.load(open(p));T=lambda k,back:{(dt.datetime.strptime(h['t0'][:19],'%Y-%m-%dT%H:%M:%S')-dt.timedelta(hours=back)).strftime('%Y-%m-%dT%H:%M:%SZ'):h for h in A.get(k) or []}
+    R1={a:T(a,0) for a in 'wme'};R2={a:T(a+'2',24) for a in 'wme'};L=sorted(set.intersection(*(set(x) for x in [*R1.values(),*R2.values()])),reverse=True);files=[];new=[];os.makedirs(W+'out/old',exist_ok=True)
+    def run(h):
+        q=[json.loads(github.git('cat-file','blob','refs/remotes/origin/%s:data/arch/%s_%d.json'%(github.BR,h['id'],i),t=120)) for i in range(h['parts'])];assert all(x['made']==h['made'] for x in q),'pieces of another run';return json.loads(''.join(x['s'] for x in q))
+    for t in L:
+        m='.'.join(R2[a][t]['id'] for a in 'wme')
+        if len(files)>=n or age({'t0':t})>3 or any(x['t0']==t and x.get('m')==m for x in old):continue
+        try:o={'t0':t,'R':[run(R1[a][t]) for a in 'wme'],'R2':[run(R2[a][t]) for a in 'wme']}
+        except Exception as e:print('NOTE long Rapid run of',t,'not kept:',repr(e)[:160]);continue
+        f='old/x_%s.json'%t[:13].translate(str.maketrans('','','-:T'));json.dump(o,open(W+'out/'+f,'w'),separators=(',',':'));files.append({'as':f,'path':W+'out/'+f});new.append({'t0':t,'f':f,'to':min(int(R2[a][t].get('to') or 48) for a in 'wme'),'m':m})
+    G={x['t0']:x for x in old+new};K=sorted((x for x in G.values() if age(x)<=3.05),key=lambda x:x['t0'],reverse=True)[:19];return files,[x['f'] for x in old if x['f'] not in {y['f'] for y in K}],K
 def uswrites(f,g): # what the US machine saves. f, g: saved answers of db_list on "core" and "us". Prints the files arguments, as writes() does
     def rd(p):
         o={}
@@ -465,7 +478,10 @@ def uswrites(f,g): # what the US machine saves. f, g: saved answers of db_list o
         if RR:json.dump(RR,open(W+'out/old/r_%s.json'%i_,'w'),separators=(',',':'));files.append({'as':'old/r_%s.json'%i_,'path':W+'out/old/r_%s.json'%i_})
         I=[x for x in ((U.get('uruns') or {}).get('data') or {}).get('runs',[]) if x['id']!=i_]+[{'id':i_,'an':u['an'],'run':u['run'],'made':u['made'],'done':in_(),'r':int(bool(RR))}];rm=['old/us_%s.json'%x['id'] for x in I[:-18]]+['old/r_%s.json'%x['id'] for x in I[:-2] if x.get('r')];I=I[-18:]
         for x in I[:-2]:x['r']=0
-        json.dump({'runs':I},open(W+'out/uruns.json','w'));end.append(o('uruns','uruns.json'));print('PAGE FILES files:',json.dumps(files),'remove:',json.dumps(rm))
+        json.dump({'runs':I},open(W+'out/uruns.json','w'));end.append(o('uruns','uruns.json'))
+        try:fx,rx,K=long_rapids(U);json.dump({'runs':K},open(W+'out/rold.json','w'));end.append(o('rold','rold.json'));files+=fx;rm+=rx
+        except Exception as x:print('NOTE the longer Rapid runs were not kept beside the page:',repr(x)[:200])
+        print('PAGE FILES files:',json.dumps(files),'remove:',json.dumps(rm))
     except Exception as x:print('NOTE detailed maps of this run not kept:',repr(x)[:200])
     if os.path.exists(W+'out/sndmeta.json'):
         q=json.load(open(W+'out/sndmeta.json'));was=(U.get('snd') or {}).get('data') or {};X=[];z=0
