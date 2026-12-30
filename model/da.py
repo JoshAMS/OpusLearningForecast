@@ -61,7 +61,7 @@ def surface(st,tab,msg): # sea-level pressure, 2 m temperature and dew point fro
     f,fit=gridfit(a[ok],o[ok],np.clip(d[ok],-15,15),w[ok],tp);msg.append('T2m n%d rms %.1f>%.1f'%(ok.sum(),np.sqrt((d[ok]**2).mean()),np.sqrt(((d[ok]-fit(f))**2).mean())))
     for k,x in enumerate(ramp([.76,.835,.90,.9525,.9875],[0,.08,.3,.6,.85])):st['T'][k]+=f*x
     st['ts']=np.where(S['land']>.5,st['ts']+f*.9,st['ts'])
-    m=(tab[:,4]>-9000)&(el<1200);a,o=la[m],lo[m];q=qsat(tab[m,4]/10.+273.15,at(np.exp(st['lnps']),a,o));d=q-at(st['q'][L-1],a,o);w=late[m];ok=np.abs(d)<.007
+    m=(tab[:,4]>-9000)&(el<1200);a,o=la[m],lo[m];q=qsw(tab[m,4]/10.+273.15,at(np.exp(st['lnps']),a,o));d=q-at(st['q'][L-1],a,o);w=late[m];ok=np.abs(d)<.007
     f,fit=gridfit(a[ok],o[ok],d[ok],w[ok],((450,.5),(250,.4)));pp=SF[:,None,None]*np.exp(st['lnps'])
     for k,x in enumerate(ramp([.835,.90,.9525,.9875],[0,.3,.6,.8])):st['q'][k]=np.clip(st['q'][k]+f*x,1e-7,qsat(st['T'][k],pp[k]))
     msg.append('dew n%d'%ok.sum())
@@ -89,7 +89,7 @@ def analyse(st,t,slp_obs=None,t_obs=None,gain=.75,balloons=None,surf=None):
             f=pointfield(PP[ok],d[ok],((800,.4),(400,.3),(250,.25)));FI.append(f);msg.append('balloon T%d n%d rms %.1f>%.1f'%(lev,ok.sum(),np.sqrt((d[ok]**2).mean()),np.sqrt(((d-at(f,B[:,0],B[:,1]))[ok]**2).mean())))
         have=[i for i,f in enumerate(FI) if f is not None];X=np.stack([FI[i] for i in have][::-1]);lq=np.log([lv[i] for i in have][::-1]);x=np.log(p);i=np.clip(np.searchsorted(lq,x),1,len(lq)-1);w=np.clip((x-lq[i-1])/(lq[i]-lq[i-1]),0,1);st['T']+=(np.take_along_axis(X,i-1,0)*(1-w)+np.take_along_axis(X,i,0)*w)*np.clip((np.exp(x)-30)/50,0,1)
         for lev in(850,700,500):
-            m=onp(st['q'],st['lnps'],lev);Tq=onp(st['T'],st['lnps'],lev);B=[(a,b,qsat(np.array(s[lev][1]-s[lev][2]),lev*100.)/qsat(np.array(s[lev][1]),lev*100.)) for a,b,s,_ in balloons if lev in s and s[lev][1] is not None and s[lev][2] is not None]
+            m=onp(st['q'],st['lnps'],lev);Tq=onp(st['T'],st['lnps'],lev);B=[(a,b,qsw(np.array(s[lev][1]-s[lev][2]),lev*100.)/qsat(np.array(s[lev][1]),lev*100.)) for a,b,s,_ in balloons if lev in s and s[lev][1] is not None and s[lev][2] is not None]
             if len(B)<8:continue
             B=np.array(B,float);rm=m/qsat(Tq,lev*100.);d=np.clip(B[:,2],.03,1)-at(rm,B[:,0],B[:,1]);f=pointfield(np.stack([B[:,0],B[:,1],np.ones(len(B))],1),d,((500,.5),(300,.4)));wv=np.exp(-((np.log(p)-np.log(lev))/.2)**2);st['q']=np.clip(st['q']+wv*f*qsat(st['T'],p*100),1e-7,None)
         st['q']=np.minimum(st['q'],qsat(st['T'],p*100))

@@ -172,7 +172,7 @@ def run(states,t0,surface_reports,hours=48,balloons=None,warm=6,sfc=None,cache=N
     ok=r.returncode==0;A=out[:,1:].reshape(-1,len(NAMES),NY,NX);o={k:A[:,q].copy() for q,k in enumerate(NAMES)};c,e=np.cos(ROT),np.sin(ROT);o['U10'],o['V10']=o['U10']*c+o['V10']*e,-o['U10']*e+o['V10']*c
     for k in('T2','T850','Tskin'):o[k]-=273.15
     w=np.clip((gaussian_filter(F['z'],3)-350)/700,0,1);o['SLP']=o['SLP']*(1-w)+w*np.stack([gaussian_filter(x,3) for x in o['SLP']]) # over the mountains only the broad pattern of sea-level pressure means anything
-    n=len(A) if ok else max(len(A)-3,1);o={k:v[:n] for k,v in o.items()};o.update(columns=(col if ok or start is not None else col[:(n-1)//3+1]) if col is not None else None,hours=np.rint(out[:n,0]).astype(int),stopped=None if ok else int(round(out[-1,0])),t0=float(t0),z=F['z'],land=F['land'],outer={int(h):slim(states[h]) for h in H if h>=0});return o # the last hours before a break are left out
+    n=len(A) if ok else max(len(A)-3,1);o={k:v[:n] for k,v in o.items()};o.update(columns=(col if ok or start is not None else col[:(n-1)//3+1]) if col is not None else None,hours=np.rint(out[:n,0]).astype(int),stopped=None if ok else int(round(out[-1,0])),t0=float(t0),z=F['z'],land=F['land'],outer={int(h):slim(states[h]) for h in H if h>=0} if hasattr(oc,'slp') else {});return o # the last hours before a break are left out
 def slim(s): # what the page's maps need of a global state outside the regional grid: a few flat maps instead of all layers, a tenth of the memory
     import oc
     if 'slp' in s:return s

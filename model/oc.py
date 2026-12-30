@@ -25,6 +25,8 @@ def sm(a,km,lat=None): # smooth over a distance that is the same at every latitu
     return np.fft.irfft(np.fft.rfft(b,axis=1)*np.exp(-.5*(2*np.pi*np.arange(ni//2+1)[None]/ni*s[:,None])**2),ni,axis=1)
 def qsat(T,p):
     t=T-273.15;e=np.where(T>=258,611.2*np.exp(17.67*t/(t+243.5)),611.2*np.exp(22.46*t/(t+272.6)));e=np.minimum(e,.4*p);return .622*e/(p-.378*e)
+def qsw(Td,p): # the moisture that a reported dew point stands for: over liquid water at any temperature, as all balloons and stations report it
+    t=Td-273.15;e=np.minimum(611.2*np.exp(17.67*t/(t+243.5)),.4*p);return .622*e/(p-.378*e)
 PREF=lambda zs:1013*(1-.0065*zs/G/288)**5.256 # usual surface pressure at a height, hPa
 def column(X,x,y,lapse=0,flat=0): # values X at log pressures x (increasing downward) -> at log pressures y; below the lowest: constant, or warmer downward
     n=x.shape[0];o=np.empty(y.shape)

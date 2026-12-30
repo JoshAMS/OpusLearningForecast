@@ -94,8 +94,8 @@ def gradir(P,T,q,sec,c,co):
 def graddelay(P,T,q,zs,z):
     Tv=T*(1+.608*q);lp=np.log(P);dz=287.04/9.80665*(Tv[1:]+Tv[:-1])/2*(lp[1:]-lp[:-1]);h=np.concatenate([np.cumsum(dz[::-1],0)[::-1],np.zeros((1,)+P.shape[1:])])+zs;e=q*P/(.622+.378*q);w=3.739e5*e/T**2-7.2*e/T;wm=(w[1:]+w[:-1])/2;part=np.clip((h[:-1]-np.maximum(h[1:],z))/(h[:-1]-h[1:]),0,1);return delay(P,T,q,zs,z),wm*(h[:-1]-h[1:])*part*1e-6
 NOM=polar.NOM
-# what each instrument reads too much, measured once against NOAA's analysis of 26 December 2026 (K; delay in m)
-BIAS={'mhs':[-.75,0,-1.4,0,-1.55],'atms':[-1.1,-1.45,-1.7,-1.95,-2.1],'ahi':[0,0,0],'abi':[0,0,0],'gps':-.0026}
+# what each instrument reads too much, measured against NOAA's analyses of 26 December 2026 and, once more with the air aloft no longer too cold, of 30 December (K; delay in m)
+BIAS={'mhs':[-.2,0,-1.0,0,-1.1],'atms':[-.75,-1.1,-1.4,-1.6,-1.7],'ahi':[.13,.16,0],'abi':[.2,.18,.2],'gps':.004}
 ERR={'mhs':[1.6,0,1.6,0,2.2],'atms':[1.9,1.8,1.7,1.9,2.4],'ahi':[1.1,1.1,1.3],'abi':[1.1,1.1,1.3],'gps':.010}
 def part(u,share,piece=2500000): # big files: pieces spread evenly over the file, with the tables from its start
     import urllib.request
