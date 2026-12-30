@@ -176,18 +176,20 @@ def main():
     n,m=export(us,f,W+'storm.raw',T,made,o,W+'out/box.json');say('STRONGEST',json.dumps(m));go=False
     if os.path.exists(W+'parent.raw') and not f['stopped']:
         try:
-            j,i,q,x,wk=turning(W+'storm.raw',NB);go=q>=SUPMIN;say('%s %sturning storms between hour %d and %d: amount %.1f (needs %g), strongest %.0f'%('SUPER GO' if go else 'NO SUPER BOX','weakly ' if wk else '',*SUPT,q,SUPMIN,x));json.dump(dict(T=T,nb=NB,made=made,boxc=os.environ['BOXC'],dx=DXB,j=j,i=i,sum=q,peak=x,weak=wk,o=o),open(W+'super.json','w'))
+            j,i,q,x,wk=turning(W+'storm.raw',NB,z=us.fixed()['z']);go=q>=SUPMIN;say('%s %sturning storms between hour %d and %d: amount %.1f (needs %g), strongest %.0f'%('SUPER GO' if go else 'NO SUPER BOX','weakly ' if wk else '',*SUPT,q,SUPMIN,x));json.dump(dict(T=T,nb=NB,made=made,boxc=os.environ['BOXC'],dx=DXB,j=j,i=i,sum=q,peak=x,weak=wk,o=o),open(W+'super.json','w'))
         except Exception as e:say('NOTE no place for the super box:',repr(e)[:200])
     [os.remove(W+x) for x in('init.raw','storm.raw','lit.raw')+(() if go else ('parent.raw',)) if os.path.exists(W+x)];say('READY TO SAVE %.0f s'%(time.time()-t0),iso(T),'to +%d h, %d KB'%(HRS,n//1024),'stopped at %s'%f['stopped'] if f['stopped'] else '')
 # ---- the super storm box: cells of half a mile for two hours over the strongest turning that the storm box shows ----
 SUPT=(2,4);SUPDT=.25;SUPN=int(os.environ.get('SUPN','480'));SUPMIN=float(os.environ.get('SUPMIN','15'))
-def turning(raw,nb,t0=SUPT[0],t1=SUPT[1]): # -> row, column of the strongest turning of that span, how much of it there is, its peak (m2/s2), and whether it is only weak turning: small, low storms under strong winds, which can bring surprise tornadoes too
+def turning(raw,nb,t0=SUPT[0],t1=SUPT[1],z=None): # -> row, column of the strongest turning of that span, how much of it there is, its peak (m2/s2), and whether it is only weak turning: small, low storms under strong winds, which can bring surprise tornadoes too
     from scipy.ndimage import gaussian_filter,uniform_filter,maximum_filter
     a=np.memmap(raw,'<f4','r').reshape(-1,1+8*nb*nb);top=np.zeros((2,nb,nb),np.float32)
     for x in a:
         if t0<x[0]<=t1+.01:
             f=x[1:].reshape(8,nb,nb);u=np.abs(f[3])
             for m,k in((0,(f[1]>=40)&(f[2]>=8)),(1,(f[1]>=35)&(f[2]>=1.5))):r=np.where(k,u,0);r[:16]=r[-16:]=0;r[:,:16]=r[:,-16:]=0;top[m]=np.maximum(top[m],r)
+    if z is not None: # wind that swirls over mountains is no storm: the weak kind counts little there (found on Dec 29, 2026, in Nevada)
+        import cv2;q=np.asarray(z,np.float32);b=lambda a:cv2.blur(a,(21,21));top[1]*=1-np.clip((np.sqrt(np.maximum(b(q*q)-b(q)**2,0))-60)/90,0,1)
     n=SUPN//3;h=n//2+6
     for m,(lo,top_) in enumerate(((75,250),(5,30))):
         S=np.clip(maximum_filter(top[m],3)-lo,0,top_)/(75 if m==0 else 7.5);w=uniform_filter(S,n-24,mode='constant');w+=1e-3*gaussian_filter(S,15,mode='constant');w[:h]=w[-h:]=-1;w[:,:h]=w[:,-h:]=-1;j,i=np.unravel_index(w.argmax(),w.shape);c=np.s_[j-n//2:j+n//2,i-n//2:i+n//2];q,x=float(S[c].sum()),float(top[m][c].max())

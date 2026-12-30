@@ -53,7 +53,7 @@ def save(st,tcl,fn,s=None): # the ground under the forecast (snow, soil, plants)
     s=s or S;g=[st.get(k,s.get(k)) for k in GROUND];np.concatenate([st['u'],st['v'],st['T'],np.maximum(st['q'],0),st['lnps'][None],st['ts'][None],s['zs'][None],st.get('sst',s['sst'])[None],s['land'][None],s['ice'][None],s['tdeep'][None],s.get('bare',s['alb'])[None],tcl,s['sd'][None]]+([np.stack(g)] if all(x is not None for x in g) else [])).astype('<f4').tofile(fn)
 def guided(cmd,env,out,guide,gh): # runs the model and answers each of its maps up to hour gh with a correction: guide(hour, state) -> like inc, or None. See core.c, GUIDE
     p=subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,env={**env,'GUIDE':W+'gi_'+out,'GUIDEH':str(gh)});import time
-    for h in range(int(cmd[5]),gh+1,int(cmd[5])):
+    for h in range(0 if float(env.get('OFF',0) or 0)>0 else int(cmd[5]),gh+1,int(cmd[5])): # with a start before the first map, map 0 waits for an answer too
         f,g=W+'%s_%03d.bin'%(out,h),W+'gi_%s_%03d.inc'%(out,h);n=-1
         while p.poll() is None:
             m=os.path.getsize(f) if os.path.exists(f) else -1
