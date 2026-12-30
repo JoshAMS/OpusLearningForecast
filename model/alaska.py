@@ -31,7 +31,7 @@ def run(ST,TH,tables,bal,cache,OUT,run_,an_,made,say):
 FAR=True # True: goes on to day 5 after the first two days are saved
 KEEP=('T2','RH2','U10','V10','SLP','rain','snow','T850','smoke')
 def go_on(hours=120,step=24): # days 3 to 5, after the first two days are handed on and saved: the world around it goes on at 32 miles from hour 48, and the 6-mile run from the very state it had then. Writes out/ak.json again, with a map every 3 hours from hour 48 on
-    import oc,rapid;t0=time.time();say=lambda *a:print('%5.0f s'%(time.time()-t0),*a,flush=True);z=np.load(W+'ak_go.npz');TH=int(z['TH']);E0=int(z['hours'][-1]);m=grid();s48={k[2:]:z[k].astype(float) for k in z.files if k.startswith('s_')};r48=np.asarray(s48['rain'],np.float32)
+    import oc,rapid;t0=time.time();say=lambda *a,**k:print('%5.0f s'%(time.time()-t0),*a,flush=True);z=np.load(W+'ak_go.npz');TH=int(z['TH']);E0=int(z['hours'][-1]);m=grid();s48={k[2:]:z[k].astype(float) for k in z.files if k.startswith('s_')};r48=np.asarray(s48['rain'],np.float32)
     oc.run({k:v.copy() for k,v in s48.items()},z['TC'].astype(float),float(z['EH'])+E0,hours-E0,'ak',3);say('the world on to hour',hours)
     class Q(dict):
         last={}

@@ -52,7 +52,7 @@ US5=True # True: the US machine goes on to day 5 and puts the two weeks together
 PART=os.environ.get('PART','world') # one run is split over three machines: world (reports, start, five days at 16 miles, all that is learned), us (the 6-mile US model and the hurricane boxes, inside its own 32-mile forecast), long (two weeks)
 def main():
     import numpy as np,cv2,warnings;warnings.filterwarnings('ignore');import oc,da,oi,obs,dec,learn,winds,metar;from oc import S,LA,LO,CO,L,TCL,ZH,half,tohalf,onp,slp,zp,run,load,qsat,SF,G,KAP
-    I,OUT=W+'in/',W+'out/';os.makedirs(OUT,exist_ok=True);os.makedirs(I,exist_ok=True);warn=[];say=lambda *a:print(*a,flush=True);t0=time.time();say('newest map time',iso(TH))
+    I,OUT=W+'in/',W+'out/';os.makedirs(OUT,exist_ok=True);os.makedirs(I,exist_ok=True);warn=[];say=lambda *a,**k:print(*a,flush=True);t0=time.time();say('newest map time',iso(TH))
     old=json.load(open(W+'state.json'))
     if old['ta']==iso(TH):say('ALREADY DONE: stop here.');return
     import why;fresh=not old.get('why');CS=why.settings(old,oc.RES);os.environ.update(CS);say('settings learned from the search for causes:',CS or 'none, the usual ones') # used by every run of the model below

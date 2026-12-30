@@ -4,7 +4,7 @@ Storm Prediction Center if it can be reached. None of that goes into the forecas
 python3 stormbox.py pick | run | writes FILE, and after a run that says SUPER GO: super | writes FILE super (cells of half a mile, hours 2 to 4, over the strongest turning). Needs rday_[wme].json and rstate_[wme].json of OLF-RapidCore."""
 import os,sys,json,base64,time,io,types,datetime as dt,numpy as np,cv2
 W=os.path.dirname(os.path.abspath(__file__))+'/';H0=dt.datetime(1970,1,1);DXB=float(os.environ.get('BOXDX','2414'));NB=int(os.environ.get('NBOX','480'));HRS=int(os.environ.get('HRS','6'))
-iso=lambda h:(H0+dt.timedelta(hours=float(h))).strftime('%Y-%m-%dT%H:%M:%SZ');say=lambda *a:print(*a,flush=True);b64d=base64.b64decode
+iso=lambda h:(H0+dt.timedelta(hours=float(h))).strftime('%Y-%m-%dT%H:%M:%SZ');say=lambda *a,**k:print(*a,flush=True);b64d=base64.b64decode
 P1,P2=np.radians(30.),np.radians(50.);_n=np.log(np.cos(P1)/np.cos(P2))/np.log(np.tan(np.pi/4+P2/2)/np.tan(np.pi/4+P1/2));RE=6.371e6;_F=np.cos(P1)*np.tan(np.pi/4+P1/2)**_n/_n;_rho=lambda a:RE*_F/np.tan(np.pi/4+np.radians(a)/2)**_n;_r0=_rho(38.2)
 def ij3(la,lo):r=_rho(np.asarray(la,float));t=_n*np.radians((np.asarray(lo,float)+97+180)%360-180);return (_r0-r*np.cos(t))/4828.+319.5,r*np.sin(t)/4828.+503.5 # degrees -> row, column on Rapid's 3-mile grid of the country
 def ll3(j,i):x,y=(np.asarray(i,float)-503.5)*4828.,(np.asarray(j,float)-319.5)*4828.;r=np.hypot(x,_r0-y);t=np.arctan2(x,_r0-y);return np.degrees(2*np.arctan((RE*_F/r)**(1/_n))-np.pi/2),-97+np.degrees(t/_n)

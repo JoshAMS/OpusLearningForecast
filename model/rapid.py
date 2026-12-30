@@ -409,7 +409,7 @@ def more(us,ST,TH,cache,f0,D=None,wait=lambda k:0,log=print): # days 3 to 5 of t
         except Exception as e:log('NOTE no thunderstorms and fog on day %d:'%k,repr(e)[:160])
         rb=rain;hs+=K;cl=None;reach=b0
         # snow of the hours after the last map of this day
-        x,_=blend([(a,d['snow'][b0+TH-T-r[0]]) for a,r,d in X]);snow=np.maximum(last,snow+W1*np.maximum(x-s0,0));X=None;log('day %d at 3 miles put together, hours %d to %d'%(k,K[0],K[-1]),flush=True)
+        x,_=blend([(a,d['snow'][b0+TH-T-r[0]]) for a,r,d in X]);snow=np.maximum(last,snow+W1*np.maximum(x-s0,0));X=None;log('day %d at 3 miles put together, hours %d to %d'%(k,K[0],K[-1]))
     if not hs:return f0
     f=dict(f0)
     for v in N:f[v]=np.concatenate([f0[v],np.stack(N[v]).astype(np.float32)])
@@ -449,7 +449,7 @@ def second(f,us,TH,MT,old,D=None,log=print): # what Rapid has learned goes on in
 # ---- one run ----
 USV=dict(SKIN=8.,CZIL=.1,TAIL=4.,AUT=1.,RS=1.) # the usual values in us.c
 def main():
-    import us,metar;t0=time.time();say=lambda *a:print(*a,flush=True);A=us.AREA;now=dt.datetime.strptime(os.environ['NOW'],'%Y-%m-%dT%H:%M:%SZ') if os.environ.get('NOW') else dt.datetime.now(dt.timezone.utc).replace(tzinfo=None);CD=os.environ.get('CACHE') or W+'dl';os.makedirs(W+'out',exist_ok=True);made=now.strftime('%Y-%m-%dT%H:%M:%SZ')
+    import us,metar;t0=time.time();say=lambda *a,**k:print(*a,flush=True);A=us.AREA;now=dt.datetime.strptime(os.environ['NOW'],'%Y-%m-%dT%H:%M:%SZ') if os.environ.get('NOW') else dt.datetime.now(dt.timezone.utc).replace(tzinfo=None);CD=os.environ.get('CACHE') or W+'dl';os.makedirs(W+'out',exist_ok=True);made=now.strftime('%Y-%m-%dT%H:%M:%SZ')
     try: # room to spare
         if not os.environ.get('NOSWAP') and 'Swap:              0' in __import__('subprocess').run(['free','-m'],capture_output=True,text=True).stdout:__import__('subprocess').run('fallocate -l 2G /swapr && chmod 600 /swapr && mkswap /swapr >/dev/null && swapon /swapr',shell=True)
     except Exception:pass
@@ -609,7 +609,7 @@ def hand(o,part,A,say=print): # for the long runs: one file on a branch of its o
         try:import github;github.put('day.json',p,'%s_%s%d'%(HAND,A,part));say('handed to the long runs: part %d, %d KB'%(part,os.path.getsize(p)//1024));return
         except Exception as e:say('NOTE not handed on:',repr(e)[-160:]);time.sleep(5+5*k)
 def go(): # from the end of the first day on, a day at a time. Every finished day is handed to the long runs at once
-    import us;t0=time.time();say=lambda *a:print(*a,flush=True);A=us.AREA;Z=dict(np.load(W+'go.npz'));T,HR=int(Z['T']),int(Z['HR']);made=str(Z['made']);rd=lambda n:json.load(open(W+'out/%s_%s.json'%(n,A)));CD=os.environ.get('CACHE') or W+'dl'
+    import us;t0=time.time();say=lambda *a,**k:print(*a,flush=True);A=us.AREA;Z=dict(np.load(W+'go.npz'));T,HR=int(Z['T']),int(Z['HR']);made=str(Z['made']);rd=lambda n:json.load(open(W+'out/%s_%s.json'%(n,A)));CD=os.environ.get('CACHE') or W+'dl'
     E=Edges(W+'edges.json',T)
     try: # the last world run left its maps for days 2 to 5
         if not os.path.exists(W+'edges5.json'):
