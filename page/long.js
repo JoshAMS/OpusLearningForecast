@@ -36,7 +36,7 @@ const ID=v=>'S'+v.slice(0,13).replace(/[-T]/g,'');
 O.longWith=(l,f)=>{const k=L;L=l;try{return f()}finally{L=k}};// inside f the two weeks are those of another run
 O.back={
   // the two weeks that belong to an older run: the run before the newest still has all its maps, some others are kept with a map every 12 hours. r: {t: when it was made}
-  forRun:async(db,r)=>{const near=x=>Math.abs(Date.parse(x)-r.t)<15*6e4,s=await db.doc('core/long').get(),p=s.exists&&s.data().prev;
+  forRun:async(db,r)=>{const near=x=>Math.abs(Date.parse(x)-r.t)<100*6e4,/* sets are 4 hours apart; a part that had to run twice is later than the rest */s=await db.doc('core/long').get(),p=s.exists&&s.data().prev;
     if(p&&near(p.made)&&/^[ab]$/.test(p.slot)&&p.mparts>0&&p.mparts<30&&Array.isArray(p.days))try{const P=await Promise.all(Array.from({length:p.mparts},(_,i)=>db.doc('core/m'+p.slot+i).get()));if(P.some(x=>!x.exists||x.data().made!==p.made))throw Error('maps are gone');const D=JSON.parse(P.map(x=>x.data().s).join('')),o={run:Date.parse(p.run),made:Date.parse(p.made),n:p.n,days:p.days,maps:{h:D.h.map(Number)}};
       for(const v of'TPRU'){o.maps[v]=[];for(let i=0;i<D[v].length;i+=12)o.maps[v].push(...await Promise.all(D[v].slice(i,i+12).map(dec)))}for(const a of o.maps.R)for(let i=0;i<a.d.length;i++)if(a.d[i]<7)a.d[i]=0;return o}catch(e){console.warn('full two-week maps of that run not read',e)}
     const k=(await O.back.list(db)).runs.find(x=>near(x.made));if(!k)return null;const o=await O.back.open(db,k);o.days=k.days;return o},

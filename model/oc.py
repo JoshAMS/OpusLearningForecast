@@ -67,7 +67,7 @@ def guided(cmd,env,out,guide,gh,done=-1): # runs the model and answers each of i
         with open(g+'.tmp','wb') as q:q.write(b)
         os.replace(g+'.tmp',g);i=b=None
     o,e=p.communicate();return subprocess.CompletedProcess(cmd,p.returncode,o,e)
-def tough(cmd,env,out,guide=None,gh=0,saveh=6): # a long run that is stopped from outside (memory full) goes on from its last kept state, twice at most, the second time without guidance. The result is the same as without the stop (tested to the last bit)
+def tough(cmd,env,out,guide=None,gh=0,saveh=24): # a long run that is stopped from outside (memory full) goes on from its last kept state, twice at most, the second time without guidance. The result is the same as without the stop (tested to the last bit)
     import glob,gc,struct,time;sv=W+'sv_%s.bin'%out;done=-1;env={**env,'SAVEF':sv,'SAVEH':str(saveh)}
     for f in glob.glob(W+'gi_%s_*'%out)+glob.glob(sv+'*')+glob.glob(W+'%s_[0-9][0-9][0-9].bin'%out):os.remove(f)
     for k in range(3):
@@ -78,6 +78,7 @@ def tough(cmd,env,out,guide=None,gh=0,saveh=6): # a long run that is stopped fro
         for f in glob.glob(W+'gi_%s_*'%out):os.remove(f)
         gc.collect();__import__('ctypes').CDLL('libc.so.6').malloc_trim(0);time.sleep(10)
     for f in glob.glob(sv+'*'):os.remove(f)
+    x=[l for l in (r.stdout or '').split('\n') if l.startswith('state kept')];x and print('; '.join(x[:6]),flush=True)
     return r
 def run(st,tcl,t0,hours,out,every,dt=DT,env={},inc=None,iau=3,off=0,guide=None,gh=0): # inc: corrections to feed in over the first iau hours; off: hours before the first picture
     fn=W+'in_%s.bin'%out;save(st,tcl,fn);env=dict(env)
