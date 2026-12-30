@@ -61,7 +61,7 @@ def decode(b,hour):
             if ws==0:wd=0.
             r=[V[6],V[7],g('SELV'),g('TMDB')-273.15,g('TMDP')-273.15,-ws*np.sin(np.radians(wd)),-ws*np.cos(np.radians(wd)),g('PMSL')/100,g('ALSE')/100,g('TP01'),g('PRWE'),m];d=abs(m+5)+30*(r[3]!=r[3])+15*(r[8]!=r[8])
             if V[5] not in best or d<best[V[5]][0]:best[V[5]]=(d,r)
-    a=np.array([v[1] for v in best.values()],np.float32).reshape(-1,len(COL));a[(a[:,3]<-60)|(a[:,3]>55),3]=np.nan;a[(a[:,8]<900)|(a[:,8]>1080),8]=np.nan;a[(a[:,7]<900)|(a[:,7]>1080),7]=np.nan;return a
+    a=np.array([v[1] for v in best.values()],np.float32).reshape(-1,len(COL));a[(a[:,3]<-60)|(a[:,3]>55),3]=np.nan;a[(a[:,8]<900)|(a[:,8]>1080),8]=np.nan;a[(a[:,7]<900)|(a[:,7]>1080),7]=np.nan;a[(a[:,2]>4500)|(a[:,2]<-100),2]=np.nan;return a # a height of 9999 means: not known
 def one(h,cache=None):
     c=cache and '%s/metar_%d.npy'%(cache,h)
     if c and os.path.exists(c):return np.load(c)
