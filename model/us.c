@@ -163,7 +163,7 @@ static void tri(int kt,float (*a)[NX],float (*b)[NX],float (*c)[NX],float (*x)[N
   for(int k=kt+1;k<L;k++)S_ FI{float d=1/(b[k][i]-a[k][i]*e[k-1][i]);e[k][i]=c[k][i]*d;x[k][i]=(x[k][i]-a[k][i]*x[k-1][i])*d;}for(int k=L-2;k>=kt;k--)S_ FI x[k][i]-=e[k][i]*x[k+1][i];}
 static float P_SKIN=12,P_CZIL=.1,P_TAIL=8,P_LAM=150,P_AUT=1,P_RS=1,P_CU=1;
 /* radar: in the hours before the start the rain that fell is known. Where the model rains less than the radar saw, the column is moistened and warmed as rain would; where it rains and the radar saw none, its cloud is dried out */
-static float (*rad_)[NY][NX],(*rnow)[NX],(*aloft)[NX],(*noecho)[NX],(*etop)[NX],(*dries)[NX],rwt=1,*slot_;static int nrad,nslot;static float rtail=0; /* hours after the start with radar */static A2 rmod,dewm,rwas;static float P_DEW=1;static float P_RAD=1,P_VIR=1,P_SLOT=1,P_EVA=.7f,P_EVR=.3f,P_HEAT=.5f,P_WET=1200;
+static float (*rad_)[NY][NX],(*rnow)[NX],(*aloft)[NX],(*noecho)[NX],(*etop)[NX],(*dries)[NX],rwt=1,*slot_;static int nrad,nslot;static float rtail=0; /* hours after the start with radar */static A2 rmod,dewm,rwas;static float P_DEW=1,P_WDAY=1;static float P_RAD=1,P_VIR=1,P_SLOT=1,P_EVA=.7f,P_EVR=.3f,P_HEAT=.5f,P_WET=1200;
 /* with the radar pictures (echo.py) three kinds of "no rain at the ground" are told apart:
    echo aloft, dry below (rain or snow that dries up on its way down): the cloud up there is real and stays or is moistened, up to the top of the echo; rain that the model brings down anyway is dried up in the air under it
    no echo at all (dry slot, clear air): the model's rain and snow go, also those aloft that never reach its ground, and the air that made them is dried a little
@@ -230,7 +230,10 @@ static void physrow(int j,float d,int cu){
     float ust=MAX(us_[i],.02f),tst=(t1-ts)*chh*w/ust,il=.4f*GR*tst/(tv1*ust*ust);il=CLIP(il,-.2f,.5f);
     #define PSH(z_) (il>0?-5*MIN(z_*il,1.f)-.0f:2*logf((1+sqrtf(1-16*z_*il))*.5f))
     float f2=(logf(2/zt+1)-PSH(2.f))/MAX(logf(z1/zt+1)-PSH(z1),.1f);f2=CLIP(f2,0.f,1.f);T2[j][i]=ts+(t1-ts)*f2;float qs1=la>.5f||ic>.5f?qv[j][k1][i]+E[i]/MAX(ga,1e-6f)*(1-f2):q0+(qv[j][k1][i]-q0)*f2;Q2[j][i]=qs1;
-    float lo_=zo>.25f?.25f:zo,f10=(logf(10/lo_+1)-(il>0?-5*MIN(10*il,1.f):0))/MAX(logf(z1/lo_+1)-(il>0?-5*MIN(z1*il,1.f):0),.1f);f10=CLIP(f10,.1f,1.f);float slow_=sol?(zo>.25f?.72f:.80f):1;U10[j][i]=ur*f10*slow_+ux_;V10[j][i]=vr*f10*slow_+uy_;cxr[i]=ux_*cdm[i];cyr[i]=uy_*cdm[i];hp[i]=0;}
+    float lo_=zo>.25f?.25f:zo,f10=(logf(10/lo_+1)-(il>0?-5*MIN(10*il,1.f):0))/MAX(logf(z1/lo_+1)-(il>0?-5*MIN(z1*il,1.f):0),.1f);f10=CLIP(f10,.1f,1.f);float slow_=sol?(zo>.25f?.72f:.80f):1;
+    /* stations stand lower than their surroundings. By day, when the air turns over, they feel more of the wind above and the gusts of the warm ground; on calm nights less (checked against 62,000 reports, 28 and 29 Dec 2026) */
+    if(la>.5f&&P_WDAY>0){slow_=ri<0?slow_+(.95f-slow_)*CLIP(-30*ri,0.f,1.f)*P_WDAY:slow_*(1-.18f*P_WDAY*CLIP(12*ri,0.f,1.f));if(conv>0){float v_=sqrtf(w2)*f10*slow_,e_=.5f*conv*P_WDAY;slow_*=sqrtf(v_*v_+e_*e_)/MAX(v_,.4f);slow_=MIN(slow_,2.2f);}}
+    U10[j][i]=ur*f10*slow_+ux_;V10[j][i]=vr*f10*slow_+uy_;cxr[i]=ux_*cdm[i];cyr[i]=uy_*cdm[i];hp[i]=0;}
   /* 3 mixing by turbulence: depth of the mixed layer, then a profile for sunny or windy days and a local rule for calm layers and clouds */
   FK S_ FI{float th_=T[k][i]/ex[k][i];tl[k][i]=th_;qt[k][i]=qv[j][k][i];}
   R1 tvs,done;S_ FI{float wt=H[i]/rho[k1][i]*expf(-KAP*logf(psr[i]*1e-5f))+.608f*tl[k1][i]*E[i]/rho[k1][i],wss=cbr(us_[i]*us_[i]*us_[i]+.6f*.4f*GR/300*MAX(wt,0.f)*500);thv0[i]=wt;tvs[i]=tl[k1][i]*(1+.608f*qt[k1][i])+(wt>0?MIN(7.8f*wt/MAX(wss,.1f),2.f):0);done[i]=0;hp[i]=z[k1][i];rib[i]=0;}
@@ -581,7 +584,7 @@ static void keepfed(const char*fn,int ns){A3*X[]={u,v,th,qv};float*b=al(4*sizeof
 static void state_at(double t){float w=CLIP((t-gtimes[b0])/(gtimes[b0+1]-gtimes[b0]),0.,1.);PAR for(int j=0;j<NY;j++){FK for(int i=0;i<NX;i++){u[j][k][i]=(1-w)*Bu[0][j][k][i]+w*Bu[1][j][k][i];v[j][k][i]=(1-w)*Bv[0][j][k][i]+w*Bv[1][j][k][i];th[j][k][i]=(1-w)*Bt[0][j][k][i]+w*Bt[1][j][k][i];qv[j][k][i]=(1-w)*Bq[0][j][k][i]+w*Bq[1][j][k][i];}for(int i=0;i<NX;i++)ps[j][i]=(1-w)*Bp[0][j][i]+w*Bp[1][j][i];}}
 int main(int ac,char**av){if(ac==2&&!strcmp(av[1],"rad")){radtest();return 0;}if(ac<3)return 1;
 #define EV(n,x) if(getenv(n))x=atof(getenv(n));
-  EV("SKIN",P_SKIN)EV("CZIL",P_CZIL)EV("TAIL",P_TAIL)EV("LAM",P_LAM)EV("AUT",P_AUT)EV("RS",P_RS)EV("CU",P_CU)EV("LT",P_LT)EV("LP",P_LP)EV("RADW",P_RAD)EV("VIRGA",P_VIR)EV("SLOT",P_SLOT)EV("EVA",P_EVA)EV("EVR",P_EVR)EV("BAL",P_BAL)EV("COL",P_COL)EV("BERR",P_BERR)EV("GEO",P_GEO)EV("LOWT",P_LOWT)EV("HEAT",P_HEAT)EV("WET",P_WET)EV("DEW",P_DEW)EV("DBGT",dbgt)EV("RADTAIL",rtail)EV("COLS",cstr)EV("COLOFF",coff)EV("DUMP0",dmp0)
+  EV("SKIN",P_SKIN)EV("CZIL",P_CZIL)EV("TAIL",P_TAIL)EV("LAM",P_LAM)EV("AUT",P_AUT)EV("RS",P_RS)EV("CU",P_CU)EV("LT",P_LT)EV("LP",P_LP)EV("RADW",P_RAD)EV("VIRGA",P_VIR)EV("SLOT",P_SLOT)EV("EVA",P_EVA)EV("EVR",P_EVR)EV("BAL",P_BAL)EV("COL",P_COL)EV("BERR",P_BERR)EV("GEO",P_GEO)EV("LOWT",P_LOWT)EV("HEAT",P_HEAT)EV("WET",P_WET)EV("DEW",P_DEW)EV("WDAY",P_WDAY)EV("DBGT",dbgt)EV("RADTAIL",rtail)EV("COLS",cstr)EV("COLOFF",coff)EV("DUMP0",dmp0)
   for(int j=0;j<NY;j++)for(int i=0;i<NX;i++)dewm[j][i]=-1;
   fin=fopen(av[1],"rb");fo=fopen(av[2],"wb");if(!fin||!fo)return 1;float hd[16];rd(hd,16);if((int)hd[0]!=NX||(int)hd[1]!=NY||(int)hd[2]!=L){fprintf(stderr,"grid does not match\n");return 1;}
   NG=hd[3];GNX=hd[4];GNY=hd[5];NT_=hd[6];double hs=hd[7],he=hd[8],utc0=hd[9],doy0=hd[10];dt=hd[11];DX=hd[12];nob=hd[13];nbo=hd[14];float feedh=hd[15];nsub=2*(int)ceil(dt/(DX/9656*15)/2-1e-3);nsub=MAX(nsub,4);n0sub=MAX((int)ceil(nsub/3.-1e-3),2);float cf[4];rd(cf,4);C0=cf[0];C1=cf[1];C2=cf[2];C3=cf[3];rd(A,L+1);rd(B,L+1);gsh=al((NG+1)*4);rd(gsh,NG+1);rd(gtimes,NT_);Gz=al((size_t)GNX*GNY*4);rd(Gz,GNX*GNY);

@@ -92,6 +92,8 @@ b16=lambda a:base64.b64encode(np.asarray(a).tobytes()).decode();u16=lambda s,t,s
 class Learn:
     def __init__(s,m,L=LEADS):
         s.L=L;s.les=m.get('les') or {};s.g=np.array(m.get('g',[.5]*3));s.gs=m.get('gs') or [[0,0,0]]*3;s.rev=m.get('rev') or [];n=(3,3,8)+RN;s.pend=m.get('pend',[]);s.m=u16(m['m'],np.int16,n)/500. if 'm' in m else np.zeros(n);s.n=u16(m['n'],np.uint8,n).astype(float) if 'n' in m else np.zeros(n);s.trust=np.array(m.get('trust',[.7]*3));s.score=m.get('score',{});s.since=m.get('since');s.checks=m.get('checks',0)
+        s.wv=2
+        if 'm' in m and m.get('wv')!=2:s.m[2]*=.3;s.n[2]=np.minimum(s.n[2],3) # these belong to the wind near the ground as it was worked out before 29 Dec 2026
         try:import almanac;s.alm=almanac.A(m.get('alm')) # the same lessons of the same time of last year
         except Exception:s.alm=None
         s.last=None
@@ -131,6 +133,7 @@ class Learn:
                 if h not in E or l in done:continue
                 done.append(l);o=np.array([E[h].get((a,b),(np.nan,)*3) for a,b in zip(la.tolist(),lo.tolist())]).T;d=o-F[i]
                 for v in range(3):
+                    if v==2 and p.get('wv')!=2:continue # wind worked out the old way
                     ok=np.isfinite(d[v])&(np.abs(d[v])<(12,14,12)[v])
                     if ok.sum()<20:continue
                     
@@ -150,8 +153,8 @@ class Learn:
             a,b,n=s.gs[v]
             if n>3:s.g[v]=np.clip(s.g[v]+(.1 if b<a else -.15),0,1)
         s.pend=keep;s.checks+=len(up);return 'LEARN places and hours corrected %d; typical miss without and with what was learned: %s'%(int((s.n>1).sum()),'; '.join(out) or 'not enough yet')
-    def add(s,T,la,lo,F,C,**o):s.pend=[p for p in s.pend if p['t0']!=T]+[{'t0':int(T),'la':b16(np.rint(la*100).astype(np.int16)),'lo':b16(np.rint(np.clip(lo,-327,327)*100).astype(np.int16)),'f':b16(np.clip(np.rint(np.nan_to_num(F,nan=-300)*50),-32000,32000).astype(np.int16)),'c':b16(np.clip(np.rint(C*40),-127,127).astype(np.int8)),**o}]
-    def out(s):return {'pend':s.pend[-26:],'m':b16(np.clip(np.rint(s.m*500),-32000,32000).astype(np.int16)),'n':b16(np.clip(np.rint(s.n),0,255).astype(np.uint8)),'trust':[round(float(t),2) for t in s.trust],'score':s.score,'checks':s.checks,'since':s.since,'les':s.les,'g':[round(float(x),2) for x in s.g],'gs':s.gs,**({'rev':s.rev} if s.rev else {}),**({'rain':s.rain.out()} if s.rain else {}),**({'alm':s.alm.dump()} if s.alm else {})}
+    def add(s,T,la,lo,F,C,**o):s.pend=[p for p in s.pend if p['t0']!=T]+[{'t0':int(T),'wv':2,'la':b16(np.rint(la*100).astype(np.int16)),'lo':b16(np.rint(np.clip(lo,-327,327)*100).astype(np.int16)),'f':b16(np.clip(np.rint(np.nan_to_num(F,nan=-300)*50),-32000,32000).astype(np.int16)),'c':b16(np.clip(np.rint(C*40),-127,127).astype(np.int8)),**o}]
+    def out(s):return {'pend':s.pend[-26:],'m':b16(np.clip(np.rint(s.m*500),-32000,32000).astype(np.int16)),'n':b16(np.clip(np.rint(s.n),0,255).astype(np.uint8)),'wv':s.wv,'trust':[round(float(t),2) for t in s.trust],'score':s.score,'checks':s.checks,'since':s.since,'les':s.les,'g':[round(float(x),2) for x in s.g],'gs':s.gs,**({'rev':s.rev} if s.rev else {}),**({'rain':s.rain.out()} if s.rain else {}),**({'alm':s.alm.dump()} if s.alm else {})}
     def lesson(s,T,names): # what the world run has learned about the ground, the snow and calm nights: tried in every other hour; the hours with and without it judge it against each other -> use it now?
         L=s.les;D=[]
         for k,e in L.get('e',{}).items():
@@ -357,8 +360,8 @@ def second3(us,ST,TH,cache,f0,col0,Q0,E,T,hours,FX,at,zz,D=None,log=print): # th
         for h in range(E//3*3+1,E+1):f[v][h]=w(h) if h<e0 else f[v][h]
     gc=us.run(ST,TH,[],hours=hours,cache=cache,log=lambda *a:None,start=k3[0],fill=True,nudge=False);assert len(gc)==len(k3),(len(gc),len(k3));col=Wc*col+(1-Wc)*gc;gc=None
     jump={v:round(float(np.sqrt(np.mean((g[v][0]-f[v][E])[40:-40,100:-100]**2))),2) for v in('T2','U10','SLP')};usual={v:round(float(np.sqrt(np.mean((g[v][1]-g[v][0])[40:-40,100:-100]**2))),2) for v in jump};log('change over the seam hour',jump,'the hour after',usual)
-    for v in HV+V3:f[v]=np.concatenate([f[v],g[v]])
-    k0=len(col0)-(1 if k3[0]==(len(col0)-1)*3 else 0);f.update(columns=np.concatenate([col0[:k0],col]),hours=np.arange(hours+1),stopped=None,t0=float(TH),z=FX['z'],land=FX['land'],outer={**{h:q['outer'] for h,q in Q0.items() if h<=E},**{h:q['outer'] for h,q in Q.items()}},rapid=int(T),rapidE=E,rapid2=1);assert len(f['columns'])==hours//3+1 and all(len(f[v])==hours+1 for v in HV+V3),([len(f[v]) for v in HV+V3],len(f['columns']));log('second day at 3 miles put together, %.0f s'%(time.time()-t));return f
+    for v in HV+V3+('rain',):f[v]=np.concatenate([f[v],g[v]])
+    k0=len(col0)-(1 if k3[0]==(len(col0)-1)*3 else 0);f.update(columns=np.concatenate([col0[:k0],col]),hours=np.arange(hours+1),stopped=None,t0=float(TH),z=FX['z'],land=FX['land'],outer={**{h:q['outer'] for h,q in Q0.items() if h<=E},**{h:q['outer'] for h,q in Q.items()}},rapid=int(T),rapidE=E,rapid2=1);assert len(f['columns'])==hours//3+1 and all(len(f[v])==hours+1 for v in HV+V3+('rain',)),([len(f[v]) for v in HV+V3],len(f['columns']));log('second day at 3 miles put together, %.0f s'%(time.time()-t));return f
 LEAD2=(27,33,39,45,48)
 def second(f,us,TH,MT,old,D=None,log=print): # what Rapid has learned goes on into the second day of the long run, as far as the reports show that it helps there; what is left over the long run learns itself. Changes f, gives what to remember
     G=files('end',D);E=int(f['rapidE']) if 'rapidE' in f else int(f['rapid'])+24-TH if not G else int(G[0]['h'])-TH;L=Learn(old or {},LEAD2);say_=L.check(MT,TH);la,lo=us.LA[4::8,4::8],us.LO[4::8,4::8];K=[]
@@ -528,7 +531,7 @@ def edgesmoke(F,us,T,path):
     with open(path,'wb') as f:f.write(np.array([len(HH)]+[h-T for h in HH],'<f4').tobytes());f.write(A[c].astype('<f4').tobytes())
     return True
 # ---- on to 48 hours: the run before each long run does not stop after its first day ----
-HAND='rapid48';LAST=48;LIVE48=False;SH2=(.9,.9,.2) # how much of what was learned for hour 24 (temperature, dew point, wind) counts on the second day
+HAND='rapid48';LAST=48;LIVE48=True;SH2=(.9,.9,.2) # how much of what was learned for hour 24 (temperature, dew point, wind) counts on the second day
 def later(now): # is this the run of the hour before a long run? They start at 1:12, 5:12 and 9:12, morning and evening, in New York
     if os.environ.get('GOON'):return os.environ['GOON']=='1'
     from zoneinfo import ZoneInfo;return now.replace(tzinfo=dt.timezone.utc).astimezone(ZoneInfo('America/New_York')).hour%4==0
