@@ -28,6 +28,17 @@ def git(*a,inp=None,t=600,env=None):
     r=subprocess.run(['git','-C',G,*a],input=inp,capture_output=True,text=True,timeout=t,env={**os.environ,'GIT_TERMINAL_PROMPT':'0',**(env or {})})
     if r.returncode:raise RuntimeError('git %s: %s'%(a[0],r.stderr.strip()[-300:]))
     return r.stdout.strip()
+RDAYS=3 # OLF-Rapid's maps stay here this long, the hourly runs and the 48-hour ones; on the page of the artifact only the last twelve hours, there is no room for more
+young=lambda i:time.time()-int(re.search(r'_(\d{9,11})',i)[1])<RDAYS*86400
+def rarch(names,rd): # the list of all Rapid runs whose maps are still here, for the page on GitHub: {strip: runs}
+    old=rd('data/us/rarch.json') or {};S=set(names);o={}
+    for a in'wme':
+        for q in('','2'):
+            H={}
+            for h in ((rd('data/us/rmeta%s_%s.json'%(q,a)) or {}).get('hist') or [])+(old.get(a+q) or []):
+                if h.get('id') and young(h['id']) and h['t0'] not in H and all('data/arch/%s_%d.json'%(h['id'],i) in S for i in range(h['parts'])):H[h['t0']]={k:h[k] for k in('id','t0','made','parts')}
+            o[a+q]=sorted(H.values(),key=lambda h:h['t0'],reverse=True)
+    return o
 def prune(names,rd): # files of runs that the lists no longer name. rd: reads one record
     ok=set();L=lambda p,k:(rd('data/'+p+'.json') or {}).get(k) or []
     R,LR,S,U=L('core/runs','runs'),L('core/lruns','runs'),L('core/lruns','seen'),L('us/uruns','runs');sn=rd('data/us/snd.json') or {}
@@ -37,6 +48,7 @@ def prune(names,rd): # files of runs that the lists no longer name. rd: reads on
     A=L('us/ak','runs');ok|={'old/ak_%s.json'%x['id'] for x in A}
     for q in(sn,sn.get('prev') or {}):ok|={'data/arch/P%s_%d.json'%(q['id'],i) for i in range(q['hours'])} if q.get('id') else set()
     ok|={'data/arch/%s_%d.json'%(h['id'],i) for a in'wme' for q in('','2') for h in L('us/rmeta%s_%s'%(q,a),'hist') for i in range(h['parts'])} # Rapid's runs of the last hours
+    ok|={n for n in names if re.match(r'data/arch/R[wme]2?_\d{9,11}_\d+\.json$',n) and young(n)}
     have=lambda n:n not in ok and bool(L('us/rmeta'+('2' if n[12:13]=='2' else '')+'_'+n[11:12],'hist')) if n.startswith('data/arch/R') else R if re.match(r'data/arch/\d',n) else LR if n.startswith('data/arch/L') else S if n.startswith('data/arch/S') else sn if n.startswith('data/arch/P') else A if n.startswith('old/ak_') else U
     return [n for n in names if re.match(r'(data/arch/|old/)',n) and n not in ok and have(n)]
 def readme(rd,names,rap):
@@ -49,7 +61,7 @@ def readme(rd,names,rap):
     T=['# OLF runs','','The forecasts of OpusLearningForecast, saved by the runs themselves. The newest long run was made **%s**%s.'%(n(max(r['made'] for r in R)) if R else '?','; OLF-Rapid last ran for **%s**'%n(max(rap)) if rap else ''),'','To see them as maps, open `index.html` of this branch through a web server (GitHub Pages, or `python3 -m http.server` in a downloaded copy), then choose a run above the map.','','| Run made | Five days, world | US maps in detail | Two weeks |','|---|---|---|---|']
     for r in sorted(R,key=lambda r:r['made'],reverse=True):
         u,l=near(r,U),near(r,LR);T.append('| %s | [files](data/arch/%s_0.json) | %s | %s |'%(n(r['made']),r['id'],('[6 miles](old/us_%s.json)'%u['id']+(', [3 miles](old/r_%s.json)'%u['id'] if u.get('r') else '')) if u else '',('[files](data/arch/L%s_0.json)'%l['id']) if l else ''))
-    return '\n'.join(T+['','Runs that are deleted from the page are deleted here too. This branch always holds one commit with everything that is kept; the code is on the branch `main`.',''])
+    return '\n'.join(T+['','Runs that are deleted from the page are deleted here too, only the maps of OLF-Rapid stay longer here: every run for 3 days, listed in `data/us/rarch.json`. This branch always holds one commit with everything that is kept; the code is on the branch `main`.',''])
 def send(sets,rm=(),what='',tries=8,models=None,daily=None): # sets: {name there: file here}
     start()
     for k in range(tries):
@@ -70,12 +82,12 @@ def send(sets,rm=(),what='',tries=8,models=None,daily=None): # sets: {name there
         git('update-index','--add','--index-info',inp=''.join('100644 %s\t%s\n'%(h,n) for n,h in zip(S,shas)),env=ix) if S else None
         gone=lambda L:git('update-index','--force-remove','--stdin',inp='\n'.join(L)+'\n',env=ix) if L else None;ls=lambda:git('ls-files',env=ix).split('\n')
         names=ls();dead=set(rm)&set(names)-set(S);dead|=set(prune([n for n in names if n not in dead],rd));gone(sorted(dead));names=[n for n in names if n not in dead]
-        I={}
+        xr=json.dumps(rarch(names,rd),separators=(',',':'));names=sorted({*names,'data/us/rarch.json'});I={}
         for n in names:
             m=re.match(r'data/(\w+)/(\w+)\.json$',n)
             if m:I.setdefault(m[1],[]).append(m[2])
         rap=[(rd('data/us/rmeta_%s.json'%a) or {}).get('t0') for a in'wme'];rap=[x for x in rap if x]
-        for n,t in(('data/index.json',json.dumps({**I,'_':was},separators=(',',':'))),('README.md',readme(rd,names,rap)),('.nojekyll','')):add(n,git('hash-object','-w','--stdin',inp=t))
+        for n,t in(('data/index.json',json.dumps({**I,'_':was},separators=(',',':'))),('README.md',readme(rd,names,rap)),('data/us/rarch.json',xr),('.nojekyll','')):add(n,git('hash-object','-w','--stdin',inp=t))
         tree=git('write-tree','--missing-ok',env=ix);c=git('commit-tree',tree,'-m','OLF %s, %s UTC'%(what or 'runs',dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%d %H:%M')))
         try:git('push','-q','--force-with-lease=refs/heads/%s:%s'%(BR,old),'origin','%s:refs/heads/%s'%(c,BR));print('DONE GitHub: %d files sent, %d deleted, %d there now'%(len(S),len(dead),len(names)));return c
         except RuntimeError as e:
