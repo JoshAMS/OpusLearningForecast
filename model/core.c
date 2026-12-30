@@ -524,6 +524,21 @@ static void sea(double sec,double depth){static float d[G2],dt_[G2];for(int c=0;
       double tx=TAX[c],ty=TAY[c],t=sqrt(tx*tx+ty*ty),x=t>.15?(t-.15)/t:0,f=1.4584e-4*mu[j];if(x>0&&fabs(la)>.12){double m=x/(1025*f*depth),ue=ty*m,ve=-tx*m,m_=sqrt(ue*ue+ve*ve);if(m_>.6){ue*=.6/m_;ve*=.6/m_;}ux=ue>0?w:e;uy=ve>0?s:n;if(WET(ux))a-=fabs(ue)*(SSTV[c]-SSTV[ux])/dx;if(WET(uy))a-=fabs(ve)*(SSTV[c]-SSTV[uy])/dy;}
       dt_[c]=a*sec;}}
   for(int c=0;c<G2;c++)if(dt_[c]!=0){float q=SSTV[c]+dt_[c];SSTV[c]=q<SST[c]-4?SST[c]-4:q>SST[c]+2.5f?SST[c]+2.5f:q;}}
+/* The whole present state in one file, so that a run that is stopped from outside (memory full) goes on from there and ends up exactly the same. Written in pieces that are put on the disk at once: it must not fill the memory itself */
+#include <fcntl.h>
+typedef struct{int n,niau,iau0,siau,more;int first_,massfree_,cur_;double mass0_;long size;}Head;
+static float dTS[G2];
+static int keep_(const char*fn,Head*H,Sp*Y,float*dq,int rd_){
+  struct{void*p;size_t n;}M[64];int k=0;
+  #define ADD(q,b) {M[k].p=(void*)(q);M[k++].n=(b);}
+  ADD(X,sizeof(Sp))ADD(QG,4*(size_t)NLAT*NQ*L*NLON)ADD(HR,2*(size_t)NLAT*L*NLON)ADD(NN,2*(size_t)NLAT*3*L*NLON)ADD(VN,2*(size_t)NLAT*3*L*NLON)
+  float*g_[]={SST,ICE,TDEEP,TS,ALB,RAIN,T2,Q2,U10,V10,RACC,SDZ,TAX,TAY,GLW,GSW,CLDC,SWE,TG1,TG2,TG3,SMO,VEG,Z0M,SNOWR,SLEETR,FZRAR,SSTV,PBLH,FOG,GUST,PGX,PGY,LNP,LPH,SNA,SLA,FZA,dTS,0};for(int i=0;g_[i];i++)ADD(g_[i],4*(size_t)G2)
+  char tm[620];snprintf(tm,620,"%s.part",fn);int f=open(rd_?fn:tm,rd_?O_RDONLY:O_WRONLY|O_CREAT|O_TRUNC,0644);if(f<0)return 1;
+  if(rd_){if(read(f,H,sizeof*H)!=sizeof*H||H->size!=(long)sizeof(Sp)+G2){close(f);return 2;}first=H->first_;massfree=H->massfree_;mass0=H->mass0_;}
+  else{H->first_=first;H->massfree_=massfree;H->mass0_=mass0;H->size=(long)sizeof(Sp)+G2;if(write(f,H,sizeof*H)!=sizeof*H){close(f);return 3;}}
+  if(H->more){ADD(Y,sizeof(Sp))ADD(dq,4*(size_t)G2*L)}
+  off_t o=sizeof*H;for(int i=0;i<k;i++)for(size_t a=0;a<M[i].n;){size_t c=M[i].n-a;if(c>1u<<26)c=1u<<26;ssize_t w=rd_?read(f,(char*)M[i].p+a,c):write(f,(char*)M[i].p+a,c);if(w<=0){close(f);if(!rd_)unlink(tm);return 4;}a+=w;if(!rd_)fdatasync(f);posix_fadvise(f,o,w,POSIX_FADV_DONTNEED);o+=w;}
+  close(f);return rd_?0:rename(tm,fn);}
 int main(int ac,char**av){setup();if(ac==2&&!strcmp(av[1],"grid")){for(int j=0;j<NLAT;j++)printf("%.10f\n",asin(mu[j])*180/M_PI);for(int k=0;k<L;k++)printf("%.6f\n",SF[k]);return 0;}
   double eh=atof(av[3]),hrs=atof(av[4]),oe=atof(av[5]),off=EV("OFF",0);dt=(ac>6?atof(av[6]):15)*60;EPS=EV("EPS",.06);NIT=EV("NIT",2);physOn=2-(int)EV("OLDPHYS",0);if(getenv("NOPHYS"))physOn=0;QRAD=EV("QRAD",QRAD);GSN=EV("GSN",GSN);CSN=EV("CSN",CSN);K8=1/(3600*EV("K8",NT>100?5.4:4.08));physset();phys2set();legendre();slset();
   size_t G3=(size_t)L*G2;FILE*f;float*in=al(4*(size_t)NV*G2);const char*stat_=getenv("STAT");TCL=al(4*G3);const size_t gs=(size_t)SJ*SNI;
@@ -542,11 +557,12 @@ int main(int ac,char**av){setup();if(ac==2&&!strcmp(av[1],"grid")){for(int j=0;j
   else for(int c=0;c<G2;c++){int ld=LAND[c]>.5;SWE[c]=ld&&ALB[c]>.5?40:0;if(physOn==2&&ALB[c]>.5)ALB[c]=.2;float w=(.33f-ALB[c])*7;w=w<.05?.05:w>1?1:w;VEG[c]=80*w;Z0M[c]=.03+.3*w+.0008*SDZ[c];SMO[c]=.1+.35*w;TG1[c]=ld?.7*TS[c]+.3*TDEEP[c]:.5*(TS[c]+271.4);TG2[c]=.4*TG1[c]+.6*TDEEP[c];TG3[c]=.15*TG1[c]+.85*TDEEP[c];}
   fclose(f);}memcpy(SSTV,SST,sizeof SST);if(getenv("CURD")){char nm[600];snprintf(nm,600,"%s/cur_%d.bin",getenv("CURD"),NLAT);FILE*q=fopen(nm,"rb");if(q){cur=fread(CUX,4,G2,q)==G2&&fread(CUY,4,G2,q)==G2;fclose(q);}if(!cur){memset(CUX,0,sizeof CUX);memset(CUY,0,sizeof CUY);}}{float*z=(float*)HR;(void)z;}
   int ns=(int)(hrs*3600/dt+.5),per=(int)(oe*3600/dt+.5),n0=(int)(off*3600/dt+.5);double full=dt;dt=full*.5*(1+EPS);semi();dt=full;
-  int niau=0,iau0=0,siau=1;static float dTS[G2];float*dq=0;free(Y);Y=0;free(in);in=0;SS=al(32*(size_t)(NLAT+2*HY)*L*NXX);VS=al(16*(size_t)(NLAT+2*HY)*L*NXX);
+  int niau=0,iau0=0,siau=1,ns0=0;float*dq=0;const char*sv_=getenv("SAVEF"),*re_=getenv("RESUME");const int svp_=(int)(EV("SAVEH",6)*3600/dt+.5);free(Y);Y=0;free(in);in=0;SS=al(32*(size_t)(NLAT+2*HY)*L*NXX);VS=al(16*(size_t)(NLAT+2*HY)*L*NXX);
   /* corrections from a file (u v T q on layers, pressure, ground), to be fed in little by little. The change of virtual temperature that goes with the moisture is small: 0.6 dq T */
   #define LOADINC(fn_) {FILE*g_=fopen(fn_,"rb");if(!g_)return 5;if(!Y)Y=al(sizeof(Sp));if(!dq)dq=al(4*G3);in=(float*)SS;/* borrowed, see dump */if(stat_){float*b=(float*)VS;rd(g_,b,gs*(NV+1));finer(b,0,in,1);for(int j=0;j<NLAT;j++)hint(b+gs*NV,j,dTS+(size_t)j*NLON,1,0);}else{rd(g_,in,NV*(size_t)G2);rd(g_,dTS,G2);}fclose(g_);anal(in,in+G3,in+2*G3,in+3*G3,in+4*G3,Y);memcpy(dq,in+3*G3,4*G3);in=0;}
-  if(getenv("IAU")){siau=niau=(int)(EV("IAUH",3)*3600/dt+.5);LOADINC(getenv("IAU"))}const char*gd_=getenv("GUIDE");const int gh_=(int)EV("GUIDEH",0);const double later_=EV("LATER",0);
-  int nrad=(int)(EV("RADH",1)*3600/full+.5);if(nrad<1)nrad=1;radEvery=nrad*full/3600;for(int n=0;n<ns;n++){double hh=eh+n*full/3600;hourUTC=fmod(hh,24);doy=fmod(hh/24,365.25);
+  if(re_){Head H;if(!Y)Y=al(sizeof(Sp));if(!dq)dq=al(4*G3);int e_=keep_(re_,&H,Y,dq,1);if(e_){fprintf(stderr,"the kept state could not be read (%d)\n",e_);return 7;}niau=H.niau;iau0=H.iau0;siau=H.siau;ns0=H.n;printf("goes on from step %d, %.1f h\n",ns0,ns0*dt/3600);}
+  else if(getenv("IAU")){siau=niau=(int)(EV("IAUH",3)*3600/dt+.5);LOADINC(getenv("IAU"))}const char*gd_=getenv("GUIDE");const int gh_=(int)EV("GUIDEH",0);const double later_=EV("LATER",0);
+  int nrad=(int)(EV("RADH",1)*3600/full+.5);if(nrad<1)nrad=1;radEvery=nrad*full/3600;for(int n=ns0;n<ns;n++){double hh=eh+n*full/3600;hourUTC=fmod(hh,24);doy=fmod(hh/24,365.25);
     if(n>=iau0&&n<iau0+niau){float w_=1./siau,*x=(float*)*X,*y=(float*)*Y;size_t N=sizeof(Sp)/4;
 #pragma omp parallel for
       for(size_t v=0;v<N;v++)x[v]+=w_*y[v];
@@ -556,7 +572,8 @@ int main(int ac,char**av){setup();if(ac==2&&!strcmp(av[1],"grid")){for(int j=0;j
     radNow=n%nrad==0;step1();if(cur&&radNow&&physOn==2)sea(nrad*full,OML);for(int c=0;c<G2;c++){RACC[c]+=RAIN[c]*full;SNA[c]+=SNOWR[c]*full;SLA[c]+=SLEETR[c]*full;FZA[c]+=FZRAR[c]*full;}if(n>=iau0&&n<iau0+niau)for(int c=0;c<G2;c++)if(LAND[c]>.5||ICE[c]>.4)TS[c]+=dTS[c]/siau;
     if(n+1>=n0&&(n+1-n0)%per==0&&(!later_||(n+1-n0)*full/3600<gh_+.1||fmod((n+1-n0)*full/3600+.01,later_)<.1)){double um;dump(av[2],(int)((n+1-n0)*full/3600+.5),&um);if(!(um<400)){fprintf(stderr,"blew up\n");return 3;}
       /* guided run: after each map somebody else works out how far it is from finer models and leaves a correction, which goes in until the next map. An empty file: none */
-      int h_=(int)((n+1-n0)*full/3600+.5);if(gd_&&h_<=gh_){char fn[600];snprintf(fn,600,"%s_%03d.inc",gd_,h_);double t0=omp_get_wtime();FILE*g_=0;while(!(g_=fopen(fn,"rb"))&&omp_get_wtime()-t0<600)usleep(50000);niau=0;if(g_){fseek(g_,0,SEEK_END);long z_=ftell(g_);fclose(g_);if(z_>0){LOADINC(fn)iau0=n+1;siau=niau=per;}remove(fn);}}}}
+      int h_=(int)((n+1-n0)*full/3600+.5);if(gd_&&h_<=gh_){char fn[600];snprintf(fn,600,"%s_%03d.inc",gd_,h_);double t0=omp_get_wtime();FILE*g_=0;while(!(g_=fopen(fn,"rb"))&&omp_get_wtime()-t0<600)usleep(50000);niau=0;if(g_){fseek(g_,0,SEEK_END);long z_=ftell(g_);fclose(g_);if(z_>0){LOADINC(fn)iau0=n+1;siau=niau=per;}remove(fn);}}}
+    if(sv_&&n+1>n0&&(n+1-n0)%svp_==0&&n+1<ns){Head H={n+1,niau,iau0,siau,n+1<iau0+niau};double t0=omp_get_wtime();int e_=keep_(sv_,&H,Y,dq,0);if(n+1-n0==svp_||e_)printf("state kept: %d, %.1f s\n",e_,omp_get_wtime()-t0);}}
   if(getenv("TIMES")){double a=0;for(int q=0;q<8;q++)a+=PT[0][q]+PT[1][q];printf("physics shares: read %.2f radiation %.2f storms %.2f surface %.2f mixing %.2f mountains %.2f clouds %.2f falling %.2f\n",(PT[0][0]+PT[1][0])/a,(PT[0][1]+PT[1][1])/a,(PT[0][2]+PT[1][2])/a,(PT[0][3]+PT[1][3])/a,(PT[0][4]+PT[1][4])/a,(PT[0][5]+PT[1][5])/a,(PT[0][6]+PT[1][6])/a,(PT[0][7]+PT[1][7])/a);}
   if(getenv("TIMES"))printf("paths %.1f, bringing %.1f s\n",(QT[0][0]+QT[1][0])/5.6e9,(QT[0][1]+QT[1][1])/5.6e9);if(getenv("TIMES"))printf("waves to grid %.1f, physics and present state %.1f, following the air %.1f, solve %.1f s\n",tP[0],tP[1],tP[2],tP[3]);
   return 0;}

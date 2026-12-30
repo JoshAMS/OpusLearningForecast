@@ -51,9 +51,10 @@ def load(fn):
     a=np.fromfile(fn,'<f4').reshape(-1,NLAT,NLON).astype(float if RES<100 else np.float32);return{'u':a[:L],'v':a[L:2*L],'T':a[2*L:3*L],'q':a[3*L:4*L],'lnps':a[4*L],'ts':a[4*L+1],'t2':a[4*L+2],'u10':a[4*L+3],'v10':a[4*L+4],'rain':a[4*L+5],**{n:a[4*L+6+i] for i,n in enumerate(XTRA) if len(a)>4*L+6+i}}
 def save(st,tcl,fn,s=None): # the ground under the forecast (snow, soil, plants) comes with the state if it was carried along, else from ground()
     s=s or S;g=[st.get(k,s.get(k)) for k in GROUND];np.concatenate([st['u'],st['v'],st['T'],np.maximum(st['q'],0),st['lnps'][None],st['ts'][None],s['zs'][None],st.get('sst',s['sst'])[None],s['land'][None],s['ice'][None],s['tdeep'][None],s.get('bare',s['alb'])[None],tcl,s['sd'][None]]+([np.stack(g)] if all(x is not None for x in g) else [])).astype('<f4').tofile(fn)
-def guided(cmd,env,out,guide,gh): # runs the model and answers each of its maps up to hour gh with a correction: guide(hour, state) -> like inc, or None. See core.c, GUIDE
+def guided(cmd,env,out,guide,gh,done=-1): # runs the model and answers each of its maps up to hour gh with a correction: guide(hour, state) -> like inc, or None. See core.c, GUIDE
     p=subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,env={**env,'GUIDE':W+'gi_'+out,'GUIDEH':str(gh)});import time
     for h in range(0 if float(env.get('OFF',0) or 0)>0 else int(cmd[5]),gh+1,int(cmd[5])): # with a start before the first map, map 0 waits for an answer too
+        if h<=done:continue # went into the state that this run goes on from
         f,g=W+'%s_%03d.bin'%(out,h),W+'gi_%s_%03d.inc'%(out,h);n=-1
         while p.poll() is None:
             m=os.path.getsize(f) if os.path.exists(f) else -1
@@ -66,11 +67,25 @@ def guided(cmd,env,out,guide,gh): # runs the model and answers each of its maps 
         with open(g+'.tmp','wb') as q:q.write(b)
         os.replace(g+'.tmp',g);i=b=None
     o,e=p.communicate();return subprocess.CompletedProcess(cmd,p.returncode,o,e)
+def tough(cmd,env,out,guide=None,gh=0,saveh=6): # a long run that is stopped from outside (memory full) goes on from its last kept state, twice at most, the second time without guidance. The result is the same as without the stop (tested to the last bit)
+    import glob,gc,struct,time;sv=W+'sv_%s.bin'%out;done=-1;env={**env,'SAVEF':sv,'SAVEH':str(saveh)}
+    for f in glob.glob(W+'gi_%s_*'%out)+glob.glob(sv+'*')+glob.glob(W+'%s_[0-9][0-9][0-9].bin'%out):os.remove(f)
+    for k in range(3):
+        r=guided(cmd,env,out,guide,gh,done) if guide else subprocess.run(cmd,capture_output=True,text=True,env=env)
+        if r.returncode>=0 or k==2 or not os.path.exists(sv):break
+        done=struct.unpack('i',open(sv,'rb').read(4))[0]*float(cmd[6])/60-float(env.get('OFF',0) or 0);guide=guide if k==0 else None;env['RESUME']=sv
+        print('NOTE the run was stopped (code %d), most likely the memory was full; it goes on from forecast hour %.0f%s'%(r.returncode,done,'' if guide or gh<=done else ', without guidance'),flush=True)
+        for f in glob.glob(W+'gi_%s_*'%out):os.remove(f)
+        gc.collect();__import__('ctypes').CDLL('libc.so.6').malloc_trim(0);time.sleep(10)
+    for f in glob.glob(sv+'*'):os.remove(f)
+    return r
 def run(st,tcl,t0,hours,out,every,dt=DT,env={},inc=None,iau=3,off=0,guide=None,gh=0): # inc: corrections to feed in over the first iau hours; off: hours before the first picture
     fn=W+'in_%s.bin'%out;save(st,tcl,fn);env=dict(env)
     if inc is not None:np.concatenate([inc['u'],inc['v'],inc['T'],inc['q'],inc['lnps'][None],inc['ts'][None]]).astype('<f4').tofile(W+'inc_%s.bin'%out);env.update(IAU=W+'inc_%s.bin'%out,IAUH=str(iau))
     if off:env['OFF']=str(off)
-    cmd=[CORE,fn,W+out,str(t0),str(hours),str(every),str(dt)];r=guided(cmd,{**os.environ,**env},out,guide,gh) if guide else subprocess.run(cmd,capture_output=True,text=True,env={**os.environ,**env})
+    cmd=[CORE,fn,W+out,str(t0),str(hours),str(every),str(dt)];r=tough(cmd,{**os.environ,**env},out,guide,gh,24) if hours>=90 and RES>200 else guided(cmd,{**os.environ,**env},out,guide,gh) if guide else subprocess.run(cmd,capture_output=True,text=True,env={**os.environ,**env})
+    if r.returncode<0 and not guide and hours<90: # stopped from outside: this short run is simply done once more
+        import gc,time;print('NOTE a run was stopped (code %d), most likely the memory was full; once more'%r.returncode,flush=True);gc.collect();__import__('ctypes').CDLL('libc.so.6').malloc_trim(0);time.sleep(10);r=subprocess.run(cmd,capture_output=True,text=True,env={**os.environ,**env})
     if r.returncode:raise RuntimeError(r.stdout[-600:]+r.stderr)
     return r.stdout
 class Shelf: # states that are only needed later wait on the disk, not in memory
@@ -90,7 +105,7 @@ def run_hi(st,tcl,t0,hours,out,every,env={},inc=None,iau=3,off=0,dt=7.5,free=Fal
     if inc is not None:np.concatenate([inc['u'],inc['v'],inc['T'],inc['q'],inc['lnps'][None],inc['ts'][None]]).astype('<f4').tofile(W+'inc_%s.bin'%out);env.update(IAU=W+'inc_%s.bin'%out,IAUH=str(iau))
     if free:[x.clear() for x in(st,inc) if x is not None];del tcl;__import__('gc').collect() # the big run needs the memory
     if off:env['OFF']=str(off)
-    env['STAT']=sf;env.update({'RHC':'%.5g'%min(1.,float(env['RHC'])*.978/.9615)} if 'RHC' in env else {});cmd=[c5,fn,W+out,str(t0),str(hours),str(every),str(dt)];r=guided(cmd,env,out,guide,gh) if guide else subprocess.run(cmd,capture_output=True,text=True,env=env)
+    env['STAT']=sf;env.update({'RHC':'%.5g'%min(1.,float(env['RHC'])*.978/.9615)} if 'RHC' in env else {});cmd=[c5,fn,W+out,str(t0),str(hours),str(every),str(dt)];r=tough(cmd,env,out,guide,gh)
     if r.returncode:raise RuntimeError('code %d '%r.returncode+r.stdout[-600:]+r.stderr[-300:])
     return r.stdout
 def regrid(st,to=RES): # a state from any known grid and set of layers -> grid 'to' (this one if left out). The source is known from its shape. to=85 with 24 layers is the small form for keeping a state (see keep)
