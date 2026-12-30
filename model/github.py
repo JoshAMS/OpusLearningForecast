@@ -123,6 +123,7 @@ What stations measured, kept by the runs of OpusLearningForecast to test changes
 * `page/YYYY-MM-DD.xz`: the hourly reports and radar pictures that were on the forecast page, one JSON record a line.
 * `forecasts/rapid`: what every OLF-Rapid run said at these stations (temperature, dew point, wind, pressure, rain, snow, cloud, warmth of the ground and a mile up, and what learned corrections added), one record for each strip, named after the day the run started. `atstations.unpack(record)` opens one.
 * `forecasts/world`, `forecasts/twoweeks`: the long runs at 860 places of the world.
+* `storms`: the storm boxes. `said` what each box forecast, `seen` what the radar network then saw on the same grid (`stormcheck.unpk` opens both), `checks` the comparison hour by hour, `full` boxes with strong storms with every detail, `reports` the storm reports of the Storm Prediction Center and whether a box was running there, `picks` what each hour chose and why (quiet hours too), `where` strong storms of the whole country hour by hour, in a box or not.
 * `checks`: for each day the misses of OLF-Rapid, sorted by region, part of the day, hours ahead and situation (calm, windy, ridge, valley, snow, clear, cloudy, inversion, wet). `atstations.load`, `atstations.patterns`.
 
 Both are xz files. To read them in Python: `from library import stations, page`, then `stations('2026-12-28')` gives {hour: table} with the columns lat, lon, height (m), temperature, dew point (C), wind to the east and north (m/s), sea-level pressure, altimeter (mb), rain in the hour before (mm), weather code, minutes from the hour; missing values are nan.
@@ -146,7 +147,7 @@ def library(rows=(),tables=None,more=None,tries=8,raw=None): # adds to the libra
     start();D={};put=lambda F,r:D.setdefault('%s/%s-%s-%s.xz'%(F,r['id'][:4],r['id'][4:6],r['id'][6:8]),{}).__setitem__(r['id'],r)
     for r in rows:put('page',{'id':r['id'],**r['data']})
     for F,L in (more or {}).items():
-        for r in L:put('forecasts/'+F,r)
+        for r in L:put(F if '/' in F else 'forecasts/'+F,r)
     R='refs/remotes/origin/'+LB;lines=lambda b:{x['id']:x for x in map(json.loads,lzma.decompress(b).decode().splitlines())}
     for k in range(tries):
         old=libref()
@@ -168,7 +169,9 @@ def library(rows=(),tables=None,more=None,tries=8,raw=None): # adds to the libra
         new.update({n:b for n,b in (raw or {}).items() if b})
         if new:
             new.update({'README.md':LREAD.encode(),'library.py':LPY.encode()})
-            if os.path.exists(W+'atstations.py'):new['atstations.py']=open(W+'atstations.py','rb').read()
+            
+            for n in('atstations.py','stormcheck.py'):
+                if os.path.exists(W+n):new[n]=open(W+n,'rb').read()
             for n,b in new.items():f=G+'/.git/olf_one';open(f,'wb').write(b);git('update-index','--add','--cacheinfo','100644,%s,%s'%(git('hash-object','-w','--no-filters',f),n),env=ix)
             names=set(git('ls-files',env=ix).split());assert had<=names,'the library would lose files'
             c=git('commit-tree',git('write-tree','--missing-ok',env=ix),'-m','Measured weather and what OLF said, up to '+max(re.search(r'\d{4}-\d\d-\d\d',n)[0] for n in names if n.endswith('.xz')))
@@ -181,7 +184,7 @@ def library(rows=(),tables=None,more=None,tries=8,raw=None): # adds to the libra
             libref()
             for n in D:
                 if n.startswith('page/'):b=libget(n);safe|=set(lines(b)) if b else set()
-        A_=had|set(new);print('LIBRARY %d files written; days there: %s'%(len([n for n in new if n.endswith('.xz')]),', '.join('%s %d'%(F,sum(n.startswith(F+'/') for n in A_)) for F in('stations','page','forecasts/rapid','forecasts/world','forecasts/twoweeks','checks'))));return safe
+        A_=had|set(new);print('LIBRARY %d files written; days there: %s'%(len([n for n in new if n.endswith('.xz')]),', '.join('%s %d'%(F,sum(n.startswith(F+'/') for n in A_)) for F in('stations','page','forecasts/rapid','forecasts/world','forecasts/twoweeks','checks','storms/checks'))));return safe
 def libref(): # the newest state of the library, names only
     if not git('ls-remote','origin','refs/heads/'+LB):return ''
     git('fetch','-q','--depth','1','--filter=blob:none','origin','+refs/heads/%s:refs/remotes/origin/%s'%(LB,LB));return git('rev-parse','refs/remotes/origin/'+LB)
@@ -225,6 +228,15 @@ if __name__=='__main__':
             import atstations;q=atstations.records(sys.argv[1],W)
             if any(q.values()):library(more=q)
         except Exception as e:print('NOTE station forecasts not put into the library:',repr(e)[:300])
+    if sys.argv[1] in('box','super'):
+        try:
+            import stormcheck;q=stormcheck.keep(W,sys.argv[1])
+            if q:library(raw=q,more={'storms/picks':stormcheck.picked(W)} if sys.argv[1]=='box' else None)
+        except Exception as e:print('NOTE the storm box was not put into the library:',repr(e)[:300])
     if sys.argv[1]=='world':
         try:days()
         except Exception as e:print('NOTE the library of measured weather got nothing new:',repr(e)[:300])
+        try: # the storm boxes afterwards
+            import stormcheck as sc,lzma;sc.verify(sys.modules['__main__'],W);sc.missed(sys.modules['__main__'],W);sc.reports(sys.modules['__main__'],W);C=[json.loads(l) for n in sorted(x for x in git('ls-tree','-r','--name-only',libref()).split() if x.startswith('storms/checks/'))[-45:] for l in lzma.decompress(libget(n)).decode().splitlines()]
+            if len(C)>=5:[print('STORMS',t) for t in sc.summary(C)]
+        except Exception as e:print('NOTE storm boxes not checked:',repr(e)[:300])

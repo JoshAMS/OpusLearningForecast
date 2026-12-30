@@ -226,6 +226,10 @@ def writes(fn,sup=False): # fn: saved answer of db_list on the page's collection
         j=json.loads(t);M.update(go=True,slot=sl,parts=len(P),max=j['max'])
         if sup:M['pick']=j['pick']
     json.dump(M,open(W+'out/%s.json'%mt,'w'));print('LAST CALL',json.dumps([o(mt)]))
+    if not sup and not M['go']:
+        try: # a quiet hour: its choice goes into the library too, to see later whether it was right
+            import github,stormcheck;github.library(more={'storms/picks':stormcheck.picked(W)},tries=4)
+        except Exception as e:print('NOTE the choice of this hour was not kept:',repr(e)[:160])
 if __name__=='__main__':
     sys.path.insert(0,W)
     if sys.argv[1]=='pick':
