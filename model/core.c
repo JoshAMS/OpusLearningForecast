@@ -497,9 +497,9 @@ static void put(FILE*f,const float*a,int lp){ /* one field, on the 32-mile grid 
   for(int j=0;j<SJ;j++)for(int i=0;i<SNI;i++){float s=0;for(int r=0;r<2;r++){const float*q=a+(size_t)(2*j+r)*NLON,*h=PHs+(size_t)(2*j+r)*NLON;int m=(2*i+NLON-1)%NLON,p=2*i+1;if(lp){float z=ZSO[(size_t)j*SNI+i];
 #define LV_(k) (q[k]+(h[k]-z)/(287.04f*(T2[(size_t)(2*j+r)*NLON+k]+.00325f*(h[k]-z)/9.8f)))
           s+=.125f*(LV_(m)+LV_(p))+.25f*LV_(2*i);}else s+=.125f*(q[m]+q[p])+.25f*q[2*i];}o[(size_t)j*SNI+i]=s;}fwrite(o,4,(size_t)SJ*SNI,f);}
-static void dump(const char*pre,int h,double*um){float*o=al(4*(size_t)L*G2);synth();char fn[300];sprintf(fn,"%s_%03d.bin",pre,h);FILE*f=fopen(fn,"wb");double u=0;
+static void dump(const char*pre,int h,double*um){float*o=(float*)SS;/* between two steps SS and VS are free: nothing new is taken from memory here */synth();char fn[300],fd[300];sprintf(fd,"%s_%03d.bin",pre,h);sprintf(fn,"%s_%03d.bin.part",pre,h);FILE*f=fopen(fn,"wb");double u=0;
   for(int w=0;w<3;w++){grid(w,o);if(w==0)for(size_t c=0;c<(size_t)L*G2;c++)if(!(fabsf(o[c])<=u))u=fabsf(o[c]);for(int k=0;k<L;k++)put(f,o+(size_t)k*G2,0);}
-  for(int k=0;k<L;k++){for(int j=0;j<NLAT;j++)memcpy(o+(size_t)j*NLON,QG[j][0][k],4*NLON);put(f,o,0);}put(f,LNP,1);float*e[24]={TS,T2,U10,V10,RACC,SNA,SLA,FZA,CLDC,SWE,SMO,TG1,TG2,TG3,SSTV,PBLH,Q2,FOG,0};for(int i=0;e[i];i++)put(f,e[i],0);fclose(f);free(o);
+  for(int k=0;k<L;k++){for(int j=0;j<NLAT;j++)memcpy(o+(size_t)j*NLON,QG[j][0][k],4*NLON);put(f,o,0);}put(f,LNP,1);float*e[24]={TS,T2,U10,V10,RACC,SNA,SLA,FZA,CLDC,SWE,SMO,TG1,TG2,TG3,SSTV,PBLH,Q2,FOG,0};for(int i=0;e[i];i++)put(f,e[i],0);fclose(f);rename(fn,fd);/* whoever waits for this map sees it only when it is whole */
   double tm=0,pm=0,w=0,rr=0;for(int c=0;c<G2;c++){double q=wt[c/NLON];w+=q;tm+=q*T2[c];pm+=q*exp(LNP[c]);rr+=q*RACC[c];}
   if(getenv("DIAG")){printf("heating by radiation K/day by layer:");for(int k=0;k<L;k++){double x=0;for(int j=0;j<NLAT;j++)for(int i=0;i<NLON;i++)x+=wt[j]*HR[j][k][i];printf(" %.2f:%.2f",SF[k],x/200/w);}double gl=0,cc=0,e=0;for(int c=0;c<G2;c++){double q=wt[c/NLON];gl+=q*GLW[c];cc+=q*CLDC[c];e+=q*SMO[c];}printf("\nsky heat to the ground %.0f W/m2, cloud shade %.2f\n",gl/w,cc/w);}
   printf("h%03d maxU %.1f meanT2 %.2f meanPs %.2f rain mm %.2f\n",h,u,tm/w-273.15,pm/w/100,rr/w);fflush(stdout);*um=u;}
@@ -542,11 +542,10 @@ int main(int ac,char**av){setup();if(ac==2&&!strcmp(av[1],"grid")){for(int j=0;j
   else for(int c=0;c<G2;c++){int ld=LAND[c]>.5;SWE[c]=ld&&ALB[c]>.5?40:0;if(physOn==2&&ALB[c]>.5)ALB[c]=.2;float w=(.33f-ALB[c])*7;w=w<.05?.05:w>1?1:w;VEG[c]=80*w;Z0M[c]=.03+.3*w+.0008*SDZ[c];SMO[c]=.1+.35*w;TG1[c]=ld?.7*TS[c]+.3*TDEEP[c]:.5*(TS[c]+271.4);TG2[c]=.4*TG1[c]+.6*TDEEP[c];TG3[c]=.15*TG1[c]+.85*TDEEP[c];}
   fclose(f);}memcpy(SSTV,SST,sizeof SST);if(getenv("CURD")){char nm[600];snprintf(nm,600,"%s/cur_%d.bin",getenv("CURD"),NLAT);FILE*q=fopen(nm,"rb");if(q){cur=fread(CUX,4,G2,q)==G2&&fread(CUY,4,G2,q)==G2;fclose(q);}if(!cur){memset(CUX,0,sizeof CUX);memset(CUY,0,sizeof CUY);}}{float*z=(float*)HR;(void)z;}
   int ns=(int)(hrs*3600/dt+.5),per=(int)(oe*3600/dt+.5),n0=(int)(off*3600/dt+.5);double full=dt;dt=full*.5*(1+EPS);semi();dt=full;
-  int niau=0,iau0=0,siau=1;static float dTS[G2];float*dq=0;free(Y);Y=0;free(in);in=0;
+  int niau=0,iau0=0,siau=1;static float dTS[G2];float*dq=0;free(Y);Y=0;free(in);in=0;SS=al(32*(size_t)(NLAT+2*HY)*L*NXX);VS=al(16*(size_t)(NLAT+2*HY)*L*NXX);
   /* corrections from a file (u v T q on layers, pressure, ground), to be fed in little by little. The change of virtual temperature that goes with the moisture is small: 0.6 dq T */
-  #define LOADINC(fn_) {FILE*g_=fopen(fn_,"rb");if(!g_)return 5;if(!Y)Y=al(sizeof(Sp));if(!dq)dq=al(4*G3);in=al(4*(size_t)NV*G2);if(stat_){float*b=al(4*gs*(NV+1));rd(g_,b,gs*(NV+1));finer(b,0,in,1);for(int j=0;j<NLAT;j++)hint(b+gs*NV,j,dTS+(size_t)j*NLON,1,0);free(b);}else{rd(g_,in,NV*(size_t)G2);rd(g_,dTS,G2);}fclose(g_);anal(in,in+G3,in+2*G3,in+3*G3,in+4*G3,Y);memcpy(dq,in+3*G3,4*G3);free(in);in=0;}
+  #define LOADINC(fn_) {FILE*g_=fopen(fn_,"rb");if(!g_)return 5;if(!Y)Y=al(sizeof(Sp));if(!dq)dq=al(4*G3);in=(float*)SS;/* borrowed, see dump */if(stat_){float*b=(float*)VS;rd(g_,b,gs*(NV+1));finer(b,0,in,1);for(int j=0;j<NLAT;j++)hint(b+gs*NV,j,dTS+(size_t)j*NLON,1,0);}else{rd(g_,in,NV*(size_t)G2);rd(g_,dTS,G2);}fclose(g_);anal(in,in+G3,in+2*G3,in+3*G3,in+4*G3,Y);memcpy(dq,in+3*G3,4*G3);in=0;}
   if(getenv("IAU")){siau=niau=(int)(EV("IAUH",3)*3600/dt+.5);LOADINC(getenv("IAU"))}const char*gd_=getenv("GUIDE");const int gh_=(int)EV("GUIDEH",0);const double later_=EV("LATER",0);
-  SS=al(32*(size_t)(NLAT+2*HY)*L*NXX);VS=al(16*(size_t)(NLAT+2*HY)*L*NXX);
   int nrad=(int)(EV("RADH",1)*3600/full+.5);if(nrad<1)nrad=1;radEvery=nrad*full/3600;for(int n=0;n<ns;n++){double hh=eh+n*full/3600;hourUTC=fmod(hh,24);doy=fmod(hh/24,365.25);
     if(n>=iau0&&n<iau0+niau){float w_=1./siau,*x=(float*)*X,*y=(float*)*Y;size_t N=sizeof(Sp)/4;
 #pragma omp parallel for

@@ -15,11 +15,18 @@ try: # the ground now: snow, soil water and soil warmth, plants
 except Exception as e:print('NOTE land.py',repr(e)[-200:],flush=True)
 room=__import__('shutil').disk_usage(W).free/1e9;print('free disk %.0f GB'%room,'NOTE too little for the 16-mile grid, 32 miles this time' if room<10 and PART=='world' else '',flush=True)
 WHYNOT='';DONE_=False;HELP=lambda:'| nothing went wrong: the run of this hour is already done' if DONE_ else '| ask the user for help: three tries failed, the last because of: '+WHYNOT
-for k in range(3): # a run that fails is tried again on the 32-mile grid with the usual settings, then also without the satellite soundings
-    if k:print('REPAIR try %d:'%(k+1),('32 miles, usual settings','32 miles, usual settings, without satellite soundings')[k-1],flush=True)
-    L=open(W+'step%d.log'%k,'w+');r=subprocess.run(P('step.py','run'),stdout=L,stderr=subprocess.STDOUT,env={**os.environ,**({'NOWHY':'1','COARSE':'1',**({'SAFE':'1'} if k>1 else {})} if k else {'COARSE':'1'} if room<10 else {})}).returncode;L.seek(0);print('\n'.join(l for l in L.read().split('\n') if 'ECCODES' not in l)[-14000:],flush=True);print('step.py ended with code',r,'after %.0f s'%(time.time()-t),flush=True)
+CO={'NOWHY':'1','COARSE':'1'};TRY=[({'COARSE':'1'} if room<10 else {},''),(CO,'32 miles, usual settings'),({**CO,'SAFE':'1'},'32 miles, usual settings, without satellite soundings')]
+try:p_=[l.split(':')[2].strip() for l in open('/proc/self/cgroup') if ':memory:' in l][0];x_=int(open('/sys/fs/cgroup/memory'+p_+'/memory.limit_in_bytes').read())/1e9;print('memory this run may use: %.1f GB'%x_,'NOTE that is little for the 16-mile grid' if x_<6.2 and PART=='world' else '',flush=True)
+except Exception as e:pass
+k=-1
+while TRY: # a run that fails is tried again on the 32-mile grid with the usual settings, then also without the satellite soundings
+    k+=1;env_,how=TRY.pop(0)
+    if k:print('REPAIR try %d:'%(k+1),how,flush=True)
+    L=open(W+'step%d.log'%k,'w+');r=subprocess.run(P('step.py','run'),stdout=L,stderr=subprocess.STDOUT,env={**os.environ,**env_}).returncode;L.seek(0);print('\n'.join(l for l in L.read().split('\n') if 'ECCODES' not in l)[-14000:],flush=True);print('step.py ended with code',r,'after %.0f s'%(time.time()-t),flush=True)
     if r==0:
         L.seek(0);DONE_='ALREADY DONE' in L.read();break
+    L.seek(0)
+    if k==0 and PART=='world' and not env_ and 'code -9' in L.read() and time.time()-t<4500:TRY.insert(0,({'NOGUIDE':'1'},'the memory was full: again at 16 miles, without the guidance by the 3-mile maps')) # keeps the fine grid; there is time before the next run
     L.seek(0);WHYNOT=([l for l in L.read().split('\n') if 'Error' in l and 'HTTP' not in l] or ['no reason given'])[-1][:200]
 def part(f,x,lim):
     try:a=subprocess.run(P(f,*x),capture_output=True,text=True,timeout=lim,env={**os.environ,'OCRES':'85'});print(a.stdout[-1800:],a.stderr[-600:] if a.returncode else '',flush=True);return a.returncode==0
