@@ -1,5 +1,5 @@
 """One part of a run: PART=world|us|long|alaska python3 all.py. Each part has a machine of its own and starts from the same reports.
-world: reports, the start, five days at 16 miles, the check of earlier runs, the search for causes. us: the 6-mile US model and the hurricane boxes. long: the two weeks. alaska: the 6-mile model of Alaska, 45 minutes before the others."""
+world: reports, the start, seven days at 16 miles, the check of earlier runs, the search for causes. us: the forecast of the US for five days, the hurricane boxes, and the two weeks (long: these alone, on a machine of their own, as it was until 30 Dec 2026). alaska: the 6-mile model of Alaska, 45 minutes before the others."""
 import subprocess,sys,os,json,time,datetime as dt
 PART=os.environ.setdefault('PART','world');os.environ.setdefault('PYTHONUNBUFFERED','1');W=os.path.dirname(os.path.abspath(__file__))+'/';t=time.time();P=lambda f,*a:[sys.executable,'-W','ignore',W+f,*a];print('part:',PART,flush=True)
 try: # room for the big run: the machine has 8 GB, and the run needs most of it
@@ -34,9 +34,11 @@ def part(f,x,lim):
 if PART=='us':
     ok=r==0 and os.path.exists(W+'out/us.json')
     if ok:part('parts.py',['us'],120)
+    if os.path.exists(W+'long_in/day5.npz') and not os.environ.get('NOTWO'): # the two weeks are put together here too: the versions ran beside the US part, the main run goes on from day 7 of the world run
+        two=part('long.py',['all'],9000) and os.path.exists(W+'out/longmeta.json');two and part('parts.py',['long'],120);print('TWO WEEKS READY' if two else 'NOTE NO TWO WEEKS this time',flush=True)
     print('READY TO SAVE' if ok else 'NO NEW RUN','%.0f s'%(time.time()-t),'' if ok else HELP());sys.exit()
 if PART=='alaska':
-    ok=r==0 and os.path.exists(W+'out/ak.json');print('READY TO SAVE' if ok else 'NO NEW RUN','%.0f s'%(time.time()-t),'' if ok else HELP());sys.exit()
+    ok=r==0 and os.path.exists(W+'out/ak.json');ok and os.path.exists(W+'ak_go.npz') and subprocess.Popen(P('alaska.py','on'),stdout=open(W+'on.log','w'),stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL,start_new_session=True,cwd=W);print('READY TO SAVE' if ok else 'NO NEW RUN','%.0f s'%(time.time()-t),'' if ok else HELP());sys.exit()
 if PART=='long':
     ok=r==0 and os.path.exists(W+'long_in/day5.npz') and part('long.py',['all'],9000) and os.path.exists(W+'out/longmeta.json')
     if ok:part('parts.py',['long'],120)

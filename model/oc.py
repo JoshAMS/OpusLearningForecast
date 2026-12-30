@@ -9,7 +9,7 @@ OLDL={15:GRIDS[85][2],24:GRIDS[170][2]} # layers of states from the older model
 SH40=[0, 0.004, 0.01, 0.018, 0.028, 0.04, 0.054, 0.07, 0.088, 0.108, 0.13, 0.154, 0.18, 0.208, 0.238, 0.27, 0.304, 0.34, 0.378, 0.418, 0.46, 0.503, 0.547, 0.591, 0.635, 0.678, 0.719, 0.758, 0.795, 0.829, 0.86, 0.888, 0.913, 0.933, 0.949, 0.962, 0.973, 0.9815, 0.9885, 0.9945, 1]
 if os.environ.get('OLD','0')!='1':GRIDS={85:(256,128,SH40,15,'st85.b64'),170:(512,256,SH40,12,'st170.b64'),255:(768,384,SH40,10,'st255.b64'),511:(1536,768,SH40,7.5,'st511.b64')}
 NLON,NLAT,SH,DT,_f=GRIDS[RES];DT=float(os.environ.get('DTM',DT));GID=RES+1000;SH=np.array(SH,float);L=len(SH)-1;DS=np.diff(SH);SF=(SH[1:]+SH[:-1])/2;CORE=os.environ.get('CORE') or W+'core%d'%RES
-if not os.path.exists(CORE):subprocess.run(['gcc','-w','-O3','-march=native','-mprefer-vector-width=512','-ffast-math','-fopenmp','-DNT=%d'%RES,'-DNLON=%d'%NLON,'-DNLAT=%d'%NLAT,'-DL=%d'%L,W+'core.c','-o',CORE+'.%d'%os.getpid(),'-lm'],check=True);os.replace(CORE+'.%d'%os.getpid(),CORE)
+if not os.path.exists(CORE):subprocess.run(['gcc','-w','-O3',*(['-march=native','-mprefer-vector-width=512'] if os.uname().machine=='x86_64' else ['-mcpu=native','-fsigned-char']),'-ffast-math','-fopenmp','-DNT=%d'%RES,'-DNLON=%d'%NLON,'-DNLAT=%d'%NLAT,'-DL=%d'%L,W+'core.c','-o',CORE+'.%d'%os.getpid(),'-lm'],check=True);os.replace(CORE+'.%d'%os.getpid(),CORE)
 def gauss(n):x=np.polynomial.legendre.leggauss(n)[0];return np.degrees(np.arcsin(x))[::-1] # Gaussian latitudes, north first
 LAT=gauss(NLAT);LON=np.arange(NLON)*360/NLON
 LA=np.repeat(LAT[:,None],NLON,1);LO=np.repeat(LON[None],NLAT,0);CO=np.cos(np.radians(LA));F=1.458e-4*np.sin(np.radians(LA))
@@ -47,8 +47,8 @@ elif 'TCL' in _z:TCL=_z['TCL']
 else:_y=np.log(SF)[:,None,None]+np.log(PREF(S['zs']))[None];_x=np.log(_z['CP'].astype(float));_c=np.stack([across(c,gauss(_z['CT'].shape[1]),1) for c in _z['CT']]);TCL=column(_c,_x[:,None,None]*np.ones((1,NLAT,NLON)),_y) # normal climate is kept on pressure levels
 ZOLD={RES:S['zs'],**({85:_z['zs85']} if 'zs85' in _z else {})} # ground heights of the grids a state may come from
 XTRA='snow sleet fzra cloud swe smo tg1 tg2 tg3 sst pblh q2 fog cape shear gust'.split();GROUND='swe veg z0 smo tg1 tg2 tg3'.split()
-def load(fn):
-    a=np.fromfile(fn,'<f4').reshape(-1,NLAT,NLON).astype(float if RES<100 else np.float32);return{'u':a[:L],'v':a[L:2*L],'T':a[2*L:3*L],'q':a[3*L:4*L],'lnps':a[4*L],'ts':a[4*L+1],'t2':a[4*L+2],'u10':a[4*L+3],'v10':a[4*L+4],'rain':a[4*L+5],**{n:a[4*L+6+i] for i,n in enumerate(XTRA) if len(a)>4*L+6+i}}
+def load(fn,lazy=False): # lazy: read from the disk where it is looked at
+    a=np.memmap(fn,'<f4','r').reshape(-1,NLAT,NLON) if lazy else np.fromfile(fn,'<f4').reshape(-1,NLAT,NLON).astype(float if RES<100 else np.float32);return{'u':a[:L],'v':a[L:2*L],'T':a[2*L:3*L],'q':a[3*L:4*L],'lnps':a[4*L],'ts':a[4*L+1],'t2':a[4*L+2],'u10':a[4*L+3],'v10':a[4*L+4],'rain':a[4*L+5],**{n:a[4*L+6+i] for i,n in enumerate(XTRA) if len(a)>4*L+6+i}}
 def save(st,tcl,fn,s=None): # the ground under the forecast (snow, soil, plants) comes with the state if it was carried along, else from ground()
     s=s or S;g=[st.get(k,s.get(k)) for k in GROUND];np.concatenate([st['u'],st['v'],st['T'],np.maximum(st['q'],0),st['lnps'][None],st['ts'][None],s['zs'][None],st.get('sst',s['sst'])[None],s['land'][None],s['ice'][None],s['tdeep'][None],s.get('bare',s['alb'])[None],tcl,s['sd'][None]]+([np.stack(g)] if all(x is not None for x in g) else [])).astype('<f4').tofile(fn)
 def guided(cmd,env,out,guide,gh,done=-1): # runs the model and answers each of its maps up to hour gh with a correction: guide(hour, state) -> like inc, or None. See core.c, GUIDE
@@ -61,10 +61,16 @@ def guided(cmd,env,out,guide,gh,done=-1): # runs the model and answers each of i
             if m>0 and m==n:break
             n=m;time.sleep(.4)
         if p.poll() is not None:break
-        try:i=guide(h,load(f))
+        try:i=guide(h,load(f,lazy=RES>200))
         except Exception as e:print('NOTE no guidance at hour',h,repr(e)[:160],flush=True);i=None
-        b=np.concatenate([i['u'],i['v'],i['T'],i['q'],i['lnps'][None],i['ts'][None]]).astype('<f4').tobytes() if i is not None else b''
-        with open(g+'.tmp','wb') as q:q.write(b)
+        if i is not None and 'k' in i: # changes in a part of the world only: the rest of the file stays empty
+            with open(g+'.tmp','wb') as q:q.truncate(4*(4*L+2)*NLAT*NLON)
+            b=np.memmap(g+'.tmp','<f4','r+',shape=(4*L+2,NLAT,NLON))
+            for n_,x_ in enumerate('uvTq'):b[n_*L:(n_+1)*L][:,i['k']]=i[x_]
+            b.flush();b=None
+        else:
+            b=np.concatenate([i['u'],i['v'],i['T'],i['q'],i['lnps'][None],i['ts'][None]]).astype('<f4').tobytes() if i is not None else b''
+            with open(g+'.tmp','wb') as q:q.write(b)
         os.replace(g+'.tmp',g);i=b=None
     o,e=p.communicate();return subprocess.CompletedProcess(cmd,p.returncode,o,e)
 def tough(cmd,env,out,guide=None,gh=0,saveh=24): # a long run that is stopped from outside (memory full) goes on from its last kept state, twice at most, the second time without guidance. The result is the same as without the stop (tested to the last bit)

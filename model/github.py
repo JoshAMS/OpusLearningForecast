@@ -36,7 +36,7 @@ def rarch(names,rd): # the list of all Rapid runs whose maps are still here, for
         for q in('','2'):
             H={}
             for h in ((rd('data/us/rmeta%s_%s.json'%(q,a)) or {}).get('hist') or [])+(old.get(a+q) or []):
-                if h.get('id') and young(h['id']) and h['t0'] not in H and all('data/arch/%s_%d.json'%(h['id'],i) in S for i in range(h['parts'])):H[h['t0']]={k:h[k] for k in('id','t0','made','parts')}
+                if h.get('id') and young(h['id']) and h['t0'] not in H and all('data/arch/%s_%d.json'%(h['id'],i) in S for i in range(h['parts'])):H[h['t0']]={k:h[k] for k in('id','t0','made','parts','to') if k in h}
             o[a+q]=sorted(H.values(),key=lambda h:h['t0'],reverse=True)
     return o
 def prune(names,rd): # files of runs that the lists no longer name. rd: reads one record
@@ -216,7 +216,7 @@ def days(): # the full station tables of yesterday and the day before, if the li
     for d in Y:
         n='checks/%s.xz'%N(d)
         if n in have or 'stations/%s.xz'%N(d) not in have:continue
-        R=[x for b in(0,1,2) for m in['forecasts/rapid/%s.xz'%N(d-dt.timedelta(days=b))] if m in have for x in map(json.loads,lzma.decompress(libget(m)).decode().splitlines())]
+        R=[x for b in range(6) for m in['forecasts/rapid/%s.xz'%N(d-dt.timedelta(days=b))] if m in have for x in map(json.loads,lzma.decompress(libget(m)).decode().splitlines())]
         if not R:continue
         S,u=at.day(N(d),ns['unpack_stations'](libget('stations/%s.xz'%N(d))),R);print('CHECK of %s: %d hours of forecasts against the stations'%(N(d),u))
         if u:raw[n]=at.save(S)

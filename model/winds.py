@@ -25,7 +25,7 @@ OP=np.dtype([('op','i4'),('w','i4'),('slot','i4'),('len','i4'),('ref','f8'),('sc
 def lib():
   with LIBL:
     if not hasattr(lib,'x'):
-        if not os.path.exists(W+'wnd.so') or os.path.getmtime(W+'wnd.so')<os.path.getmtime(W+'wnd.c'):subprocess.run(['gcc','-w','-O3','-shared','-fPIC',W+'wnd.c','-o',W+'wnd.so','-lm'],check=True)
+        if not os.path.exists(W+'wnd.so') or os.path.getmtime(W+'wnd.so')<os.path.getmtime(W+'wnd.c'):subprocess.run(['gcc','-w','-O3','-fsigned-char','-shared','-fPIC',W+'wnd.c','-o',W+'wnd.so','-lm'],check=True)
         lib.x=ctypes.CDLL(W+'wnd.so');lib.x.decode.restype=ctypes.c_long
     return lib.x
 def tables(b):

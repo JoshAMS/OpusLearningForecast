@@ -261,7 +261,11 @@ static void radblk(int j,int i0,const float*restrict p0,float(*restrict T)[NC],f
   FK{const float oa=O3C[k],ob=O3C[k+1],ds=DS[k];EACHC{float w=c0[c]+w0[k][c],ab=swv*(vap(muu[c]*w)-vap(muu[c]*c0[c]));c0[c]=w;float sw=fa[c]*(ab+.05f*MINF(tss[k][c]*.05f,1.f)*(tau[c]>1?1.f:0.f))+1361*cz[c]*nosw*o3s*(ozone(.32f*muu[c]*ob)-ozone(.32f*muu[c]*oa));float h=(net[k+1][c]-net[k][c]+sw)*g_/(1004.6f*ds*p0[c])*86400*200;HR[j][k][i0+c]=(short)CLIPF(h,-32000.f,32000.f);}}}
 static void tri(float(*restrict a)[NC],float(*restrict b)[NC],float(*restrict cc)[NC],float(*restrict x)[NC]){float e[L][NC];EACHC{e[0][c]=cc[0][c]/b[0][c];x[0][c]/=b[0][c];}for(int k=1;k<L;k++)EACHC{float d=1/(b[k][c]-a[k][c]*e[k-1][c]);e[k][c]=cc[k][c]*d;x[k][c]=(x[k][c]-a[k][c]*x[k-1][c])*d;}for(int k=L-2;k>=0;k--)EACHC x[k][c]-=e[k][c]*x[k+1][c];}
 static double PT[2][8];
+#if defined(__x86_64__)
 #include <x86intrin.h>
+#else /* some of the machines have ARM processors: their clock counts more slowly, which only matters for the printed shares */
+static inline unsigned long long __rdtsc(void){unsigned long long v;__asm__ volatile("mrs %0, cntvct_el0":"=r"(v));return v;}
+#endif
 #include <omp.h>
 #include <unistd.h>
 #define PC(q) {unsigned long long n_=__rdtsc();PT[omp_get_thread_num()&1][q]+=n_-c0_;c0_=n_;}
@@ -442,8 +446,14 @@ static void rowB(int j){static __thread float*g;if(!g)g=al(4*(size_t)GP*NLON);co
       const float*la=LATH+HY+jj-1,*wd=WYD[jj+1];float d0=ph-la[0],d1=ph-la[1],d2=ph-la[2],d3=ph-la[3],y0=d1*d2*d3*wd[0],y1=d0*d2*d3*wd[1],y2=d0*d1*d3*wd[2],y3=d0*d1*d2*wd[3],yl=d1/(la[2]-la[1]);
 #define CUB(p) ((p)[-1]*c0+(p)[0]*c1+(p)[1]*c2_+(p)[2]*c3)
 #define LIN(p) ((p)[0]*x1+(p)[1]*x)
+#ifdef __AVX__
 #define MN(a,b) ((v8)__builtin_ia32_minps256(a,b))
 #define MX(a,b) ((v8)__builtin_ia32_maxps256(a,b))
+#else
+#define PICK_(m,a,b) ((v8)(((m)&(i8)(a))|(~(m)&(i8)(b))))
+#define MN(a,b) ({v8 a_=(a),b_=(b);PICK_((i8)(a_<b_),a_,b_);})
+#define MX(a,b) ({v8 a_=(a),b_=(b);PICK_((i8)(a_>b_),a_,b_);})
+#endif
 #define PLANE(p) (LIN((p)-R1)*y0+CUB(p)*y1+CUB((p)+R1)*y2+LIN((p)+2*R1)*y3)
       const v8*b=a+NXX;v8 A0=PLANE(a),B0=PLANE(b),r;float z=(s-(float)SF[kk])/(float)(SF[kk+1]-SF[kk]);
       if(kk>0&&kk<L-2){const float*wz=WZD[kk];float e0=s-(float)SF[kk-1],e1=s-(float)SF[kk],e2=s-(float)SF[kk+1],e3=s-(float)SF[kk+2];const v8*m=a-NXX,*n=b+NXX;
@@ -572,7 +582,7 @@ int main(int ac,char**av){setup();if(ac==2&&!strcmp(av[1],"grid")){for(int j=0;j
     radNow=n%nrad==0;step1();if(cur&&radNow&&physOn==2)sea(nrad*full,OML);for(int c=0;c<G2;c++){RACC[c]+=RAIN[c]*full;SNA[c]+=SNOWR[c]*full;SLA[c]+=SLEETR[c]*full;FZA[c]+=FZRAR[c]*full;}if(n>=iau0&&n<iau0+niau)for(int c=0;c<G2;c++)if(LAND[c]>.5||ICE[c]>.4)TS[c]+=dTS[c]/siau;
     if(n+1>=n0&&(n+1-n0)%per==0&&(!later_||(n+1-n0)*full/3600<gh_+.1||fmod((n+1-n0)*full/3600+.01,later_)<.1)){double um;dump(av[2],(int)((n+1-n0)*full/3600+.5),&um);if(!(um<400)){fprintf(stderr,"blew up\n");return 3;}
       /* guided run: after each map somebody else works out how far it is from finer models and leaves a correction, which goes in until the next map. An empty file: none */
-      int h_=(int)((n+1-n0)*full/3600+.5);if(gd_&&h_<=gh_){char fn[600];snprintf(fn,600,"%s_%03d.inc",gd_,h_);double t0=omp_get_wtime();FILE*g_=0;while(!(g_=fopen(fn,"rb"))&&omp_get_wtime()-t0<600)usleep(50000);niau=0;if(g_){fseek(g_,0,SEEK_END);long z_=ftell(g_);fclose(g_);if(z_>0){LOADINC(fn)iau0=n+1;siau=niau=per;}remove(fn);}}}
+      int h_=(int)((n+1-n0)*full/3600+.5);if(gd_&&h_<=gh_){char fn[600];snprintf(fn,600,"%s_%03d.inc",gd_,h_);double t0=omp_get_wtime();FILE*g_=0;while(!(g_=fopen(fn,"rb"))&&omp_get_wtime()-t0<1800)usleep(50000);niau=0;if(g_){fseek(g_,0,SEEK_END);long z_=ftell(g_);fclose(g_);if(z_>0){LOADINC(fn)iau0=n+1;siau=niau=per;}remove(fn);}}}
     if(sv_&&n+1>n0&&(n+1-n0)%svp_==0&&n+1<ns){Head H={n+1,niau,iau0,siau,n+1<iau0+niau};double t0=omp_get_wtime();int e_=keep_(sv_,&H,Y,dq,0);printf("state kept: %d, %.1f s\n",e_,omp_get_wtime()-t0);}}
   if(getenv("TIMES")){double a=0;for(int q=0;q<8;q++)a+=PT[0][q]+PT[1][q];printf("physics shares: read %.2f radiation %.2f storms %.2f surface %.2f mixing %.2f mountains %.2f clouds %.2f falling %.2f\n",(PT[0][0]+PT[1][0])/a,(PT[0][1]+PT[1][1])/a,(PT[0][2]+PT[1][2])/a,(PT[0][3]+PT[1][3])/a,(PT[0][4]+PT[1][4])/a,(PT[0][5]+PT[1][5])/a,(PT[0][6]+PT[1][6])/a,(PT[0][7]+PT[1][7])/a);}
   if(getenv("TIMES"))printf("paths %.1f, bringing %.1f s\n",(QT[0][0]+QT[1][0])/5.6e9,(QT[0][1]+QT[1][1])/5.6e9);if(getenv("TIMES"))printf("waves to grid %.1f, physics and present state %.1f, following the air %.1f, solve %.1f s\n",tP[0],tP[1],tP[2],tP[3]);

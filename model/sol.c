@@ -12,6 +12,12 @@ typedef unsigned short H;
 static inline void put(const float*a,H*o,int m){int j=0;__m256 c=_mm256_set1_ps(SC);for(;j+8<=m;j+=8)_mm_storeu_si128((__m128i*)(o+j),_mm256_cvtps_ph(_mm256_mul_ps(_mm256_loadu_ps(a+j),c),0));for(;j<m;j++)o[j]=_cvtss_sh(a[j]*SC,0);}
 static inline float dot(const H*g,const float*v,float*y,float vi,int m){int j=0;__m256 s=_mm256_setzero_ps(),w=_mm256_set1_ps(vi);if(y){for(;j+8<=m;j+=8){__m256 a=_mm256_cvtph_ps(_mm_loadu_si128((const __m128i*)(g+j)));s=_mm256_fmadd_ps(a,_mm256_loadu_ps(v+j),s);_mm256_storeu_ps(y+j,_mm256_fmadd_ps(a,w,_mm256_loadu_ps(y+j)));}}else for(;j+8<=m;j+=8)s=_mm256_fmadd_ps(_mm256_cvtph_ps(_mm_loadu_si128((const __m128i*)(g+j))),_mm256_loadu_ps(v+j),s);float t[8];_mm256_storeu_ps(t,s);float r=t[0]+t[1]+t[2]+t[3]+t[4]+t[5]+t[6]+t[7];for(;j<m;j++){float a=_cvtsh_ss(g[j]);r+=a*v[j];if(y)y[j]+=a*vi;}return r;}
 #define GET(g) (_cvtsh_ss(g)/SC)
+#elif defined(__aarch64__)
+typedef __fp16 H;
+#define SC .0625f
+static inline void put(const float*a,H*o,int m){for(int j=0;j<m;j++)o[j]=a[j]*SC;}
+static inline float dot(const H*g,const float*v,float*y,float vi,int m){float s=0;if(y)for(int j=0;j<m;j++){float a=g[j];s+=a*v[j];y[j]+=a*vi;}else for(int j=0;j<m;j++)s+=(float)g[j]*v[j];return s;}
+#define GET(g) ((float)(g)/SC)
 #else
 typedef float H;
 #define SC 1.f

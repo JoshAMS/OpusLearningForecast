@@ -30,9 +30,9 @@ def where(la,lo):
     o=np.full(len(la),-1)
     for i,(n,a,b,c,d) in enumerate(REG):o[(o<0)&(la>=a)&(la<b)&(lo>=c)&(lo<d)]=i
     return o
-SIT=['all','calm (seen under 1.5 m/s)','windy (seen 5 m/s and more)','ridge (150 m above the ground of the model)','valley floor (100 m below)','snow on the ground','clear sky in the model','cloudy in the model','inversion (warmer 1.5 km up than at the ground)','rain or snow in the model'];PART=['night 0-7','morning 7-11','day 11-17','evening 17-24'];LG=[(1,3),(4,7),(8,12),(13,24),(25,48)];VAR=['T','T with what was learned','dew point','dew point with what was learned','wind','wind with what was learned']
+SIT=['all','calm (seen under 1.5 m/s)','windy (seen 5 m/s and more)','ridge (150 m above the ground of the model)','valley floor (100 m below)','snow on the ground','clear sky in the model','cloudy in the model','inversion (warmer 1.5 km up than at the ground)','rain or snow in the model'];PART=['night 0-7','morning 7-11','day 11-17','evening 17-24'];LG=[(1,3),(4,7),(8,12),(13,24),(25,48),(49,120)];VAR=['T','T with what was learned','dew point','dew point with what was learned','wind','wind with what was learned']
 def day(d,stations,recs): # d: 'YYYY-MM-DD'; stations: {hour: table}; recs: Rapid's records of that day and the two before. -> sums (region, part of the day, lead, situation, variable) of n, miss, |miss|, miss squared; miss = forecast - measured
-    H0=dt.datetime(1970,1,1);h0=int((dt.datetime.strptime(d,'%Y-%m-%d')-H0).total_seconds()//3600);S=np.zeros((len(REG),4,5,len(SIT),6,4));O={h:{(int(round(r[0]*100)),int(round(r[1]*100))):r for r in t} for h,t in stations.items()};used=0
+    H0=dt.datetime(1970,1,1);h0=int((dt.datetime.strptime(d,'%Y-%m-%d')-H0).total_seconds()//3600);S=np.zeros((len(REG),4,len(LG),len(SIT),6,4));O={h:{(int(round(r[0]*100)),int(round(r[1]*100))):r for r in t} for h,t in stations.items()};used=0
     for r in recs:
         T=int((dt.datetime.strptime(r['id'][:10],'%Y%m%d%H')-H0).total_seconds()//3600);hit=[(i,l) for i,l in enumerate(r['lead']) if h0<=T+l<h0+24 and T+l-h0 in O]
         if not hit:continue
@@ -49,7 +49,8 @@ def day(d,stations,recs): # d: 'YYYY-MM-DD'; stations: {hour: table}; recs: Rapi
             used+=1
     return S,used
 def save(S,f=None):return lzma.compress(np.round(S,2).astype('<f4').tobytes(),preset=9)
-def load(b):return np.frombuffer(lzma.decompress(b),'<f4').reshape(len(REG),4,5,len(SIT),6,4).astype(float)
+def load(b): # days before 31 Dec 2026 have no hours 49 to 120
+    a=np.frombuffer(lzma.decompress(b),'<f4').reshape(len(REG),4,-1,len(SIT),6,4).astype(float);return np.concatenate([a,np.zeros(a.shape[:2]+(len(LG)-a.shape[2],)+a.shape[3:])],2) if a.shape[2]<len(LG) else a
 def patterns(D,least=3,top=20): # D: list of sums, one a day. Which misses keep their sign from day to day: mean miss of a day against its spread between the days
     X=np.stack(D);n=X[...,0];b=np.where(n>=8,X[...,1]/np.maximum(n,1),np.nan);k=np.isfinite(b).sum(0);m=np.nanmean(np.where(k>0,b,0),0);s=np.nanstd(np.where(k>0,b,0),0);t=np.abs(m)/np.maximum(s/np.sqrt(np.maximum(k-1,1)),.15);o=[]
     for i in np.argwhere((k>=least)&(t>2.5)&(np.abs(m)>np.array([1,1,1.2,1.2,.8,.8]))):

@@ -3,7 +3,7 @@
 {
 const $=i=>document.getElementById(i),MIN=6e4,H36=36e5,LONG=[1,5,9,13,17,21];
 // len: minutes from the start until the run is on the map, until enough runs have told
-const M=[{k:'a',name:'Alaska',what:'Alaska and the seas around it, 48 hours, 6 miles',len:38,at:27,hrs:[0,4,8,12,16,20]},{k:'r',name:'OLF-Rapid',what:'Lower 48, 3 miles, next 24 hours. The run before each long run goes on to 48 hours',len:32,at:32},{k:'u',name:'US',what:'48 hours: the lower 48 from Rapid at 3 miles, what lies around it at 6',len:45,at:12,long:1},{k:'t',name:'Two weeks',what:'World, 32 miles, days 6 to 14 go on from the world run',len:108,at:12,long:1},{k:'w',name:'World',what:'Five days, 16 miles',len:81,at:12,long:1}];
+const M=[{k:'a',name:'Alaska',what:'Alaska and the seas around it, five days, 6 miles',len:38,at:27,hrs:[0,4,8,12,16,20]},{k:'r',name:'OLF-Rapid',what:'Lower 48, 3 miles, next 24 hours. The run before each long run goes on to day 5',len:32,at:32},{k:'u',name:'US',what:'Five days: the lower 48 from Rapid at 3 miles, what lies around it from the world run',len:150,at:12,long:1},{k:'t',name:'Two weeks',what:'World, 32 miles, days 8 to 14 go on from the world run',len:150,at:12,long:1},{k:'w',name:'World',what:'Seven days, 16 miles',len:130,at:12,long:1}];
 const zone=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'2-digit',hourCycle:'h23'}),hourNY=t=>+zone.format(t)%24,hour0=t=>Math.floor(t/H36)*H36;
 // the last start before t, and the next one after it
 const start=(m,t,dir)=>{for(let h=hour0(t)+(dir>0?0:0),n=0;n<30;n++,h+=dir*H36){const H=m.hrs||(m.long?LONG:null);if(H&&!H.includes(hourNY(h)))continue;const s=h+m.at*MIN;if(dir>0?s>t:s<=t)return s}return null};

@@ -38,9 +38,9 @@ def boxfixed(): # ground, roughness and plants under a storm box, from NOAA's 8-
 def binary():
     if USR=='3' and not BOXC:
         fn=W+'us3r_%dx%d'%(NX,NY)
-        if not os.path.exists(fn) or os.path.getmtime(fn)<os.path.getmtime(W+'us.c'):subprocess.run(['gcc','-w','-O3','-march=native','-mprefer-vector-width=512','-ffast-math','-fno-strict-aliasing','-fopenmp','-DNX=%d'%NX,'-DNY=%d'%NY,'-DL=%d'%L,W+'us.c','-o',fn,'-lm'],check=True)
+        if not os.path.exists(fn) or os.path.getmtime(fn)<os.path.getmtime(W+'us.c'):subprocess.run(['gcc','-w','-O3',*(['-march=native','-mprefer-vector-width=512'] if os.uname().machine=='x86_64' else ['-mcpu=native','-fsigned-char']),'-ffast-math','-fno-strict-aliasing','-fopenmp','-DNX=%d'%NX,'-DNY=%d'%NY,'-DL=%d'%L,W+'us.c','-o',fn,'-lm'],check=True)
         return fn
-    if not os.path.exists(W+'us'+USR+('b%dx%d'%(NX,NY) if BOXC else '')) or os.path.getmtime(W+'us'+USR+('b%dx%d'%(NX,NY) if BOXC else ''))<os.path.getmtime(W+'us.c'):subprocess.run(['gcc','-w','-O3','-march=native','-mprefer-vector-width=512','-ffast-math','-fno-strict-aliasing','-fopenmp','-DNX=%d'%NX,'-DNY=%d'%NY,'-DL=%d'%L,W+'us.c','-o',W+'us'+USR+('b%dx%d'%(NX,NY) if BOXC else ''),'-lm'],check=True)
+    if not os.path.exists(W+'us'+USR+('b%dx%d'%(NX,NY) if BOXC else '')) or os.path.getmtime(W+'us'+USR+('b%dx%d'%(NX,NY) if BOXC else ''))<os.path.getmtime(W+'us.c'):subprocess.run(['gcc','-w','-O3',*(['-march=native','-mprefer-vector-width=512'] if os.uname().machine=='x86_64' else ['-mcpu=native','-fsigned-char']),'-ffast-math','-fno-strict-aliasing','-fopenmp','-DNX=%d'%NX,'-DNY=%d'%NY,'-DL=%d'%L,W+'us.c','-o',W+'us'+USR+('b%dx%d'%(NX,NY) if BOXC else ''),'-lm'],check=True)
     return W+'us'+USR+('b%dx%d'%(NX,NY) if BOXC else '')
 def ij3(la,lo): # degrees -> row, column on the 3-mile grid of the whole country
     p1,p2=np.radians(30.),np.radians(50.);n=np.log(np.cos(p1)/np.cos(p2))/np.log(np.tan(np.pi/4+p2/2)/np.tan(np.pi/4+p1/2));F=np.cos(p1)*np.tan(np.pi/4+p1/2)**n/n;rho=lambda a:RE*F/np.tan(np.pi/4+np.radians(a)/2)**n;r=rho(np.asarray(la,float));t=n*np.radians((np.asarray(lo,float)+97+180)%360-180);return (rho(38.2)-r*np.cos(t))/4828.+(N3[1]-1)/2,r*np.sin(t)/4828.+(N3[0]-1)/2
@@ -172,19 +172,24 @@ def run(states,t0,surface_reports,hours=48,balloons=None,warm=6,sfc=None,cache=N
     ok=r.returncode==0;A=out[:,1:].reshape(-1,len(NAMES),NY,NX);o={k:A[:,q].copy() for q,k in enumerate(NAMES)};c,e=np.cos(ROT),np.sin(ROT);o['U10'],o['V10']=o['U10']*c+o['V10']*e,-o['U10']*e+o['V10']*c
     for k in('T2','T850','Tskin'):o[k]-=273.15
     w=np.clip((gaussian_filter(F['z'],3)-350)/700,0,1);o['SLP']=o['SLP']*(1-w)+w*np.stack([gaussian_filter(x,3) for x in o['SLP']]) # over the mountains only the broad pattern of sea-level pressure means anything
-    n=len(A) if ok else max(len(A)-3,1);o={k:v[:n] for k,v in o.items()};o.update(columns=(col if ok or start is not None else col[:(n-1)//3+1]) if col is not None else None,hours=np.rint(out[:n,0]).astype(int),stopped=None if ok else int(round(out[-1,0])),t0=float(t0),z=F['z'],land=F['land'],outer={int(h):{k:np.asarray(states[h][k]) for k in('lnps','T','q','t2','u10','v10','rain') if k in states[h]} for h in H if h>=0});return o # the last hours before a break are left out
-def into(an,m,share=.35,log=print):
+    n=len(A) if ok else max(len(A)-3,1);o={k:v[:n] for k,v in o.items()};o.update(columns=(col if ok or start is not None else col[:(n-1)//3+1]) if col is not None else None,hours=np.rint(out[:n,0]).astype(int),stopped=None if ok else int(round(out[-1,0])),t0=float(t0),z=F['z'],land=F['land'],outer={int(h):slim(states[h]) for h in H if h>=0});return o # the last hours before a break are left out
+def slim(s): # what the page's maps need of a global state outside the regional grid: a few flat maps instead of all layers, a tenth of the memory
+    import oc
+    if 'slp' in s:return s
+    f=lambda a:np.asarray(a,np.float32);return {**{k:f(s[k]) for k in('t2','u10','v10','rain') if k in s},'slp':f(oc.slp(s)),'t850':f(oc.onp(s['T'],s['lnps'],850,True)),'rh':f(np.clip(s['q'][oc.L-1]/oc.qsat(s['t2'],np.exp(s['lnps'])),.03,1))}
+def into(an,m,share=.35,log=print,flat=False): # flat: only what changes, on the columns inside the box -> (which columns, {name: change}); takes a tenth of the memory
     """puts part of what the fine model sees now (m: run(...,hours=0)) into the global state an: temperature, wind and moisture inside its box, less toward the edges and none above about 200 mb. Ground pressure stays the global one. -> new state"""
     import oc
     y,x=ll2ij(oc.LA,oc.LO);e=np.minimum(np.minimum(x,NX-1-x),np.minimum(y,NY-1-y));k=e>4;edge=np.clip((e[k]-6)/22,0,1);edge=edge*edge*(3-2*edge);cell=np.pi/oc.NLAT*oc.A/DX;f=lambda a:map_coordinates(gaussian_filter(a,cell*.42,mode='nearest'),[y[k],x[k]],order=1);edge=edge*np.clip(f(m['w'].astype(float))*1.6-.6,0,1) if 'w' in m else edge # cells averaged to the size of a global one
-    P=.5*(AH[1:]+AH[:-1]+0)[:,None,None]+.5*(BH_[1:]+BH_[:-1])[:,None,None]*m['ps'];ps,z=f(m['ps']),f(m['z']);lp=np.stack([f(a) for a in np.log(P)]);M={n:np.stack([f(a) for a in m[n]]) for n in('T','u','v')};M['rh']=np.stack([f(a) for a in m['q']/oc.qsat(m['T'],P)])
+    P=(.5*(AH[1:]+AH[:-1]+0)[:,None,None]+.5*(BH_[1:]+BH_[:-1])[:,None,None]*m['ps']).astype(np.float32);ps,z=f(m['ps']),f(m['z']);lp=np.stack([f(a) for a in np.log(P)]);M={n:np.stack([f(a) for a in m[n]]) for n in('T','u','v')};M['rh']=np.stack([f(a) for a in m['q']/oc.qsat(m['T'],P)])
     G={n:an[n][:,k] for n in('T','u','v')};gp=an['lnps'][k];gl=np.log(oc.SF)[:,None]+gp;G['rh']=an['q'][:,k]/oc.qsat(G['T'],np.exp(gl));zg=oc.S['zs'][k]/oc.G;sg=oc.SF;c=lambda a,at:oc.column(a[:,:,None],lp[:,:,None],at[:,:,None])[:,:,0]
     near=np.clip((sg-.75)/.2,0,1)[:,None];on=gl;ground=np.log(sg)[:,None]+np.log(ps);D={}
     for n in M: # close to the ground at the same height above it, higher up at the same pressure
         a=c(M[n],ground)+(.0065*(z-zg) if n=='T' else 0);D[n]=near*a+(1-near)*c(M[n],np.minimum(on,ground))-G[n]
-    top=np.clip((np.exp(gl)/100-200)/150,0,1);w=share*edge*top;lim={'T':4,'u':10,'v':10,'rh':.5};o={n:v.copy() for n,v in an.items()};s=np.cos(np.radians(oc.LA[k]))*edge;txt=[]
+    top=np.clip((np.exp(gl)/100-200)/150,0,1);w=share*edge*top;lim={'T':4,'u':10,'v':10,'rh':.5};o=None if flat else {n:v.copy() for n,v in an.items()};s=np.cos(np.radians(oc.LA[k]))*edge;txt=[]
     for n in D:
         d=D[n];d=d-(d*s).sum(1,keepdims=True)/s.sum();txt.append('%s %.2f'%(n,np.sqrt((d[sg>.3]**2*s).sum()/s.sum()/(sg>.3).sum())));D[n]=np.clip(d,-lim[n],lim[n])*w # a difference of the box as a whole says more about the two models than about the weather
+    if flat:t_=G['T']+D['T']*.6;log('fine model against the global one:',', '.join(txt));return k,{'u':D['u'],'v':D['v'],'T':D['T']*.6,'q':np.clip(G['rh']+D['rh'],.005,np.maximum(G['rh'],1.0))*oc.qsat(t_,np.exp(gl))-an['q'][:,k]}
     o['T'][:,k]+=D['T']*.6;o['u'][:,k]+=D['u'];o['v'][:,k]+=D['v'];o['q'][:,k]=np.clip(G['rh']+D['rh'],.005,np.maximum(G['rh'],1.0))*oc.qsat(o['T'][:,k],np.exp(gl));log('fine model against the global one:',', '.join(txt));return o
 def _page(): # one kind of field on the page's regular map; near and beyond the edge of the regional grid the global model takes over
     import oc
@@ -216,11 +221,11 @@ def export(f,path,run=None,an=None,made=None,q=dict(T=84,R=80,P=88,U=80,H=66,W=7
     z=w*r(f['z'])+(1-w)*zg;H=list(f['hours']);O=f['outer'];oh=np.array(sorted(O));n=int(max(48,H[-1]));D={'run':run or iso(f['t0']),'an':an or iso(f['t0']),'made':made or dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'box':BOX,'w':BW,'h':BH,'step':1,'dx_km':round(DX/1000,1)};D.update({k:[None]*(n+1) for k in'TRPUHW'})
     if f.get('stopped') is not None:D['stopped']=f['stopped']
     def out(k,h): # global field at any hour, between two of its maps
-        a=oh[oh<=h].max();b=oh[oh>=h].min();v=lambda s:{'T':lambda:g(s['t2'])-273.15+(zg-z)*.0065,'P':lambda:g(oc.slp(s)),'U':lambda:g(oc.onp(s['T'],s['lnps'],850,True))-273.15,'H':lambda:g(np.clip(s['q'][oc.L-1]/oc.qsat(s['t2'],np.exp(s['lnps'])),.03,1))*100,'W':lambda:np.hypot(g(s['u10']),g(s['v10'])),'R':lambda:g(s['rain'])}[k]();x=v(O[a]);return x if a==b else x+(v(O[b])-x)*(h-a)/(b-a)
+        a=oh[oh<=h].max();b=oh[oh>=h].min();v=lambda s:{'T':lambda:g(s['t2'])-273.15+(zg-z)*.0065,'P':lambda:g(s['slp']),'U':lambda:g(s['t850'])-273.15,'H':lambda:g(s['rh'])*100,'W':lambda:np.hypot(g(s['u10']),g(s['v10'])),'R':lambda:g(s['rain'])}[k]();x=v(O[a]);return x if a==b else x+(v(O[b])-x)*(h-a)/(b-a)
     for m,h in enumerate(H):
         A=lambda k,v:w*v+(1-w)*out(k,h) if (w<1).any() else v
         D['T'][h]=J(lin(A('T',r(f['T2'][m])),-60,48),'T')
-        if m and H[m-1]==h-1:v=np.maximum(r(np.maximum(f['rain'][m]-f['rain'][m-1],0)),0);v=np.maximum(w*v+(1-w)*(out('R',h)-out('R',h-1)),0);D['R'][h]=J(np.where(v>.036,np.maximum(8,255*np.log(np.maximum(v,.036)/.036)/np.log(300)),0),'R')
+        if m and h-H[m-1] in(1,3):b=int(h-H[m-1]);v=np.maximum(r(np.maximum(f['rain'][m]-f['rain'][m-1],0)),0)/b;v=np.maximum(w*v+(1-w)*(out('R',h)-out('R',h-b))/b,0);D['R'][h]=J(np.where(v>.036,np.maximum(8,255*np.log(np.maximum(v,.036)/.036)/np.log(300)),0),'R')
         if h%3==0:D['P'][h]=J(lin(A('P',r(f['SLP'][m])),935,1065),'P');D['U'][h]=J(lin(A('U',r(f['T850'][m])),-50,38),'U');D['H'][h]=J(A('H',r(f['RH2'][m]))*2.55,'H');D['W'][h]=J(A('W',np.hypot(r(f['U10'][m]),r(f['V10'][m])))*5.1,'W')
     if f['smoke'].max()>5 and not BOXC: # smoke near the ground, every 3 hours
         D['K']=[None]*(n+1)
@@ -228,10 +233,11 @@ def export(f,path,run=None,an=None,made=None,q=dict(T=84,R=80,P=88,U=80,H=66,W=7
             if h%3==0:v=r(f['smoke'][m])*w;D['K'][h]=J(np.where(v>1.15,36*np.log(np.maximum(v,1.15)),0),'H')
     if f.get('columns') is not None and not BOXC: # thunderstorm danger and fog, every 3 hours
         try:
-            import hazards;S,Fg,_=hazards.haz(f,AH,BH_);up=lambda a:np.repeat(np.repeat(a,2,0),2,1)[:NY,:NX];D['S']=[None]*(n+1);D['F']=[None]*(n+1)
+            import hazards;S,Fg,_=hazards.haz(f,AH,BH_);later_=f.get('later') or {};up=lambda a:np.repeat(np.repeat(a,2,0),2,1)[:NY,:NX];D['S']=[None]*(n+1);D['F']=[None]*(n+1)
             for i in range(len(S)):
                 h=3*i
                 if h<=n:D['S'][h]=J(cv2.GaussianBlur((w*r(up(S[i]))).astype(np.float32),(0,0),.8)*80,'H');D['F'][h]=J(w*r(up(Fg[i]))*250,'H')
+            for h,(s_,g_) in later_.items():D['S'][h]=J(cv2.GaussianBlur((w*r(up(s_))).astype(np.float32),(0,0),.8)*80,'H');D['F'][h]=J(w*r(up(g_))*250,'H')
         except Exception as e:print('NOTE hazards',repr(e)[:200])
     D['elev']='data:image/jpeg;base64,'+base64.b64encode(cv2.imencode('.jpg',np.clip(np.rint(z/4000*255),0,255).astype(np.uint8),[cv2.IMWRITE_JPEG_QUALITY,90])[1]).decode()
     s=json.dumps(D,separators=(',',':'));open(path,'w').write(s);return len(s)

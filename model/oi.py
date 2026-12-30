@@ -22,7 +22,7 @@ def base(la,lo):
     a,o=np.radians(la),np.radians(lo);c,s=np.cos(a),np.sin(a);return RE*np.stack([c*np.cos(o),c*np.sin(o),s]),np.stack([-np.sin(o),np.cos(o),0*o]),np.stack([-s*np.cos(o),-s*np.sin(o),c])
 def lib():
     if not hasattr(lib,'x'):
-        if not os.path.exists(W+'sol.so') or os.path.getmtime(W+'sol.so')<os.path.getmtime(W+'sol.c'):subprocess.run(['gcc','-w','-O3','-march=native','-ffast-math','-fopenmp','-shared','-fPIC',W+'sol.c','-o',W+'sol.so','-lm'],check=True)
+        if not os.path.exists(W+'sol.so') or os.path.getmtime(W+'sol.so')<os.path.getmtime(W+'sol.c'):subprocess.run(['gcc','-w','-O3',*(['-march=native'] if os.uname().machine=='x86_64' else ['-mcpu=native','-fsigned-char']),'-ffast-math','-fopenmp','-shared','-fPIC',W+'sol.c','-o',W+'sol.so','-lm'],check=True)
         lib.x=ctypes.CDLL(W+'sol.so')
     return lib.x
 class Pts(ctypes.Structure):_fields_=[('n',ctypes.c_int),('nl',ctypes.c_int)]+[(k,ctypes.c_void_p) for k in('x','D','T','S','h','q','u','V')]

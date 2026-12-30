@@ -48,6 +48,7 @@ def noaa(since,TH,cache,say): # the balloons that Germany's feed does not carry:
     try:
         import raob;n=hf(NOW)-2.9 if os.environ.get('NOW') or os.environ.get('NOWLIVE') else TH;return raob.fetch(since-15,min(TH,n),cache+'/raob',say)
     except Exception as e:say('NOTE balloons of the world not read:',repr(e)[:160]);return []
+US5=True # True: the US machine goes on to day 5 and puts the two weeks together (see all.py)
 PART=os.environ.get('PART','world') # one run is split over three machines: world (reports, start, five days at 16 miles, all that is learned), us (the 6-mile US model and the hurricane boxes, inside its own 32-mile forecast), long (two weeks)
 def main():
     import numpy as np,cv2,warnings;warnings.filterwarnings('ignore');import oc,da,oi,obs,dec,learn,winds,metar;from oc import S,LA,LO,CO,L,TCL,ZH,half,tohalf,onp,slp,zp,run,load,qsat,SF,G,KAP
@@ -144,7 +145,7 @@ def main():
     mem.regate(log)
     # ---- analysis cycle: every 3 hours the reports correct the state, and each correction is fed in gently over 3 hours ----
     if os.environ.get('SAFE'):SND=HUM=None;say('REPAIR careful run: no satellite soundings, usual settings')
-    LONG=PART=='long';lately=oc.Shelf('late');inct=np.zeros((L,)+LA.shape,np.float32);snap=oc.Shelf('snap');old_=None;keepst=oc.Shelf('old');an=None;t1=time.time();cnt={'sat':0,'stations':0,'marine':0,'balloons':0,'winds':0}
+    TWO_=PART=='us' and not os.environ.get('SHORT') and (US5 or bool(os.environ.get('US5')));LONG=PART=='long' or TWO_;lately=oc.Shelf('late');inct=np.zeros((L,)+LA.shape,np.float32);snap=oc.Shelf('snap');old_=None;keepst=oc.Shelf('old');an=None;t1=time.time();cnt={'sat':0,'stations':0,'marine':0,'balloons':0,'winds':0}
     while True:
         ta=int(round(t+1.5));last=ta>=TH;h=tab.get(ta);b=bal.get(ta);h=h if h is not None and len(h)>300 else None;b=b if b and len(b)>=20 else None;inc=None;
         if old_ is None or t<=TH-13:keepst['s']=C;old_=(t,) # the state the next run starts from: old enough that late reports still get in
@@ -205,7 +206,7 @@ def main():
     # ---- forecast, with what the observations have taught the physics so far ----
     mem.runs+=1;taught=mem.phys['n']>=4;TC=mem.climate(TCL) if taught else TCL
     if cnt['balloons']>100 and TH-old['h']<=40:mem.physnote(inct)
-    U6=PART in('us','alaska');H1=57 if PART=='us' and not os.environ.get('SHORT') else 45 if U6 else B0+108-TH-3;tf=time.time();import pickle,gc
+    U6=PART in('us','alaska');H1=120 if TWO_ else 57 if PART=='us' and not os.environ.get('SHORT') else 45 if U6 else B0+108-TH-3;H7=H1+int(os.environ.get('MORE7',60)) if PART=='world' and not os.environ.get('SHORT') else H1;tf=time.time();import pickle,gc
     pk=oc.Shelf('an');pk['a']=an;pk['i']={'x':inct}
     if taught and PART=='world' and TH%12==3:pk['c']=C;pk['n']=inc # for the test without the lesson, after the big run
     C=dict(C);inc=dict(inc);an=inct=bg=None;SND=HUM=None;da.SAT.clear() if 0 else None;gc.collect();rss=lambda:int(open('/proc/self/statm').read().split()[1])//256;m0=rss();__import__('ctypes').CDLL('libc.so.6').malloc_trim(0);say('memory before the big run',m0,rss(),'MB')
@@ -213,29 +214,41 @@ def main():
         for o in sorted((x for x in gc.get_objects() if isinstance(x,(dict,list,tuple))),key=lambda x:-sum(v.nbytes for v in (x.values() if isinstance(x,dict) else x) if isinstance(v,np.ndarray)))[:14]:say(type(o).__name__,sum(v.nbytes for v in (o.values() if isinstance(o,dict) else o) if isinstance(v,np.ndarray))>>20,'MB',str(list(o)[:6] if isinstance(o,dict) else len(o))[:90])
         return
     # # out of the way of the big run
-    if os.environ.get('COARSE') or PART!='world':run(C,TC,EH(t),4.5+H1,'fc',3,inc=inc,off=4.5)
+    if os.environ.get('COARSE') or PART!='world':run(C,TC,EH(t),4.5+H7,'fc',3,inc=inc,off=4.5)
     else:
         GU={}
         if not os.environ.get('NOGUIDE') and __import__('rapid').LIVE48:
-            try:import guide;GU=dict(guide=guide.rapid48(TH+3,NOW,log=lambda *a,**k:say(*a)),gh=45)
+            try:import guide;GU=dict(guide=guide.rapid48(TH+3,NOW,log=lambda *a,**k:say(*a)),gh=__import__('rapid').LAST-3)
             except Exception as e:warn.append('no guidance by the 3-mile maps: '+repr(e)[:160])
-        oc.run_hi(C,np.asarray(TC,np.float32),EH(t),4.5+H1,'fc',3,inc=inc,off=4.5,free=True,**GU)
+        oc.run_hi(C,np.asarray(TC,np.float32),EH(t),4.5+H7,'fc',3,inc=inc,off=4.5,free=True,**GU)
     C=inc=None;an=pk['a'];inct=pk['i']['x'];fr=lambda k:load(W+'fc_%03d.bin'%(B0+(k-2)*6-TH-3)) if k>2 else (snap.get(B0-12+6*k) or snap[min(snap)] if snap else an) if k<2 else snap.get(B0) or an # one at a time: all together would need 2 GB
     for k in(10,20) if not U6 else (0,):
         x=fr(k) if not U6 else load(W+'fc_045.bin');assert np.isfinite(x['T']).all() and np.hypot(x['u'],x['v']).max()<170,'forecast ran away'
     say('forecast took %.0f s'%(time.time()-tf))
-    def nearmaps(n1): # the first five days on whole degrees, every 3 hours, and the state at their end
-        one=lambda a:a.reshape(180,2,360,2).mean((1,3)).astype(np.float32);N={'h':[],'T':[],'R':[],'P':[]}
+    def nearmaps(n1): # the days up to n1 on whole degrees, every 3 hours, and the state at their end
+        one=lambda a:a.reshape(180,2,360,2).mean((1,3)).astype(np.float32);N={'h':[],'T':[],'R':[],'P':[],'U':[]}
         for i in range(0,n1+1,3):
-            s=load(W+'fc_%03d.bin'%i);ld=TH+3+i-B0;N['h'].append(ld);N['T'].append(one(show(s['t2']-273.15+mem.at('t',max(ld,0),(day(B0).hour+ld)%24))));N['R'].append(one(tohalf(s['rain'])));N['P'].append(one(tohalf(slp(s))))
+            s=load(W+'fc_%03d.bin'%i);ld=TH+3+i-B0;N['h'].append(ld);N['T'].append(one(show(s['t2']-273.15+mem.at('t',min(max(ld,0),120),(day(B0).hour+ld)%24))));N['R'].append(one(tohalf(s['rain'])));N['P'].append(one(tohalf(slp(s))));N['U'].append(one(tohalf(onp(s['T'],s['lnps'],850,True)-273.15)))
         return N,s
-    if PART=='world' and not os.environ.get('NOHAND'): # day 5 goes to the machine of the two weeks right away: its main run goes on from here
-        try:import handover;handover.give(oc,nearmaps(B0+108-TH-3),TH,B0,NOW.strftime('%Y-%m-%dT%H:%M:%SZ'),W+'day5.json',say)
-        except Exception as e:warn.append('day 5 not handed to the two weeks: '+repr(e)[-200:])
+    if PART=='world' and not os.environ.get('NOHAND'): # day 7 goes to the machine that makes the second week right away: its main run goes on from here
+        made_=NOW.strftime('%Y-%m-%dT%H:%M:%SZ')
+        try:import handover;handover.give(oc,nearmaps(H7),TH,B0,made_,W+'day5.json',say,h=H7+TH+3-B0)
+        except Exception as e:warn.append('day 7 not handed to the two weeks: '+repr(e)[-200:])
+        try: # and the way around the lower 48 on to day 5, for the next Rapid run that goes on that long
+            import rapid,github;Q_=type('Q',(dict,),{'__getitem__':lambda q,h:load(W+'fc_%03d.bin'%(h-3))})({h:0 for h in range(21,136,3) if os.path.exists(W+'fc_%03d.bin'%(h-3))});k_=rapid.edges(Q_,TH,W+'out_edges5.json',made_);github.put('edges5.json',W+'out_edges5.json','edges5');say('edges to hour %d for the next Rapid run %d KB'%(max(Q_),k_//1024))
+        except Exception as e:warn.append('NOTE no edges for days 3 to 5 of Rapid: '+repr(e)[-200:])
     TK=old.get('tc');TO=None
     if TS is not None:
         try:tt=time.time();TO,TK=tropics.forecast(TS,an,lambda h:load(W+'fc_%03d.bin'%(h-TH-3)),TH,B0+108 if not U6 else TH+48,oc,NOW.strftime('%Y-%m-%dT%H:%M:%SZ'),iso(B0),TK,say);say('storms followed: %d, %.0f s'%(len(TS),time.time()-tt))
         except Exception as e:warn.append('tropical cyclones not followed: '+repr(e)[:200])
+    def twoweeks(): # what the two-week forecast (long.py) starts from
+        try:
+            os.makedirs(W+'long_in',exist_ok=True);n1=B0+108-TH-3;b=dict(b0=B0,h=TH-B0,made=NOW.strftime('%Y-%m-%dT%H:%M:%SZ'));q={k:v.astype(np.float32) for k,v in an.items() if k in('u','v','T','q','lnps','ts','t2')}
+            if 't2' not in q:q['t2']=(snap.get(TH) or bg)['t2'].astype(np.float32)
+            np.savez(W+'long_in/start.npz',ni=len(lately),**q,**b,**{'i%d_%s'%(j,k):v for j,x in enumerate(lately[a] for a in sorted(lately)) for k,v in x.items()})
+            N,s=nearmaps(n1)
+            np.savez(W+'long_in/near.npz',b0=B0,made=b['made'],**N);np.savez(W+'long_in/day5.npz',b0=B0,h=108,**{k:s[k].astype(np.float32) for k in('u','v','T','q','lnps','ts','t2')});return True
+        except Exception as e:warn.append('no start for the two weeks: '+repr(e)[:200])
     J=lin=None
     if not U6:
         # ---- pictures for the pages ----
@@ -262,14 +275,7 @@ def main():
                 hh=(day(B0).hour+ld)%24;p=slp(s)+mem.at('p',ld,hh);t2=s['t2']-273.15+mem.at('t',ld,hh);u=onp(s['T'],s['lnps'],850,True)-273.15+mem.at('u',ld,hh);X3['T'][j//2]=J(lin(show(t2),-60,48),70);X3['U'][j//2]=J(lin(tohalf(u),-50,38),76,(360,180));X3['P'][j//2]=J(lin(tohalf(p),935,1065),88,(360,180))
         D['x']=X3;D['R3']=R3;s=None
         KK={}
-        if LONG: # what the two-week forecast (long.py) starts from
-            try:
-                os.makedirs(W+'long_in',exist_ok=True);n1=B0+108-TH-3;b=dict(b0=B0,h=TH-B0,made=NOW.strftime('%Y-%m-%dT%H:%M:%SZ'));q={k:v.astype(np.float32) for k,v in an.items() if k in('u','v','T','q','lnps','ts','t2')}
-                if 't2' not in q:q['t2']=bg['t2'].astype(np.float32)
-                np.savez(W+'long_in/start.npz',ni=len(lately),**q,**b,**{'i%d_%s'%(j,k):v for j,x in enumerate(lately[a] for a in sorted(lately)) for k,v in x.items()})
-                N,s=nearmaps(n1)
-                np.savez(W+'long_in/near.npz',b0=B0,made=b['made'],**N);np.savez(W+'long_in/day5.npz',b0=B0,h=108,**{k:s[k].astype(np.float32) for k in('u','v','T','q','lnps','ts','t2')});N=q=None
-            except Exception as e:warn.append('no start for the two weeks: '+repr(e)[:200])
+        if LONG:twoweeks()
         if taught and PART=='world' and TH%12==3: # the same start without the lesson, for a fair test at the next runs
             C,inc=pk['c'],pk['n'];o2=1.5+B0+12-TH;run(C,TCL,EH(t),o2+12,'ct',12,inc=inc,off=o2)
             for h in(12,24):s=load(W+'ct_%03d.bin'%(h-12));KK[str(h)]=pack(q16({'p':dn(slp(s)),'t':dn(s['t2']-273.15),'u':dn(onp(s['T'],s['lnps'],850,True)-273.15)},{'p':.5,'t':.5,'u':.5}))
@@ -286,6 +292,9 @@ def main():
         json.dump(N2,open(OUT+'state.json','w'),separators=(',',':'));say('pages: %d parts, %d KB; state %d KB'%(len(parts),len(s)//1024,os.path.getsize(OUT+'state.json')//1024))
     else:
         for f in glob.glob(OUT+'*'):os.remove(f)
+        if LONG and PART=='us' and twoweeks(): # the 20 versions of the two weeks run beside the rest here, while the later days of Rapid are on their way
+            json.dump({**{k:v for k,v in old.items() if k not in('state','surf','bal','sat','winds','log','models')},'learn':mem.shelf() or mem.dump()},open(OUT+'state.json','w'));import subprocess;subprocess.run(['pkill','-f','long.py'])
+            if not os.environ.get('NOENS'):subprocess.Popen([sys.executable,'-W','ignore',W+'long.py','versions'],stdout=open(W+'ens.log','w'),stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL,start_new_session=True,cwd=W,env={**{k:v for k,v in os.environ.items() if k not in('GUIDE','CURD')},'OCRES':'85','AHEAD':'180'});say('the versions of the two weeks started')
     # ---- the 12-mile US model, inside this forecast, for the first 48 hours ----
     if PART=='alaska':
         import alaska;snap[TH]={k:v.astype(np.float32) for k,v in an.items()};old_=C=x=nx=None
@@ -301,7 +310,7 @@ def main():
                         while len(s.last)>1:s.last.pop(next(iter(s.last)))
                         s.last[h]=snap[TH+h] if h<=0 else fl(load(W+'fc_%03d.bin'%(h-3)))
                     return s.last[h]
-            snap[TH]=fl(an);ST=Lazy({h:0 for h in range(-6,61,3) if TH+h in snap or h>0 and os.path.exists(W+'fc_%03d.bin'%(h-3))});old_=C=x=nx=None
+            snap[TH]=fl(an);ST=Lazy({h:0 for h in range(-6,124,3) if TH+h in snap or h>0 and os.path.exists(W+'fc_%03d.bin'%(h-3))});old_=C=x=nx=None
             E={};SM=None
             if not os.environ.get('NOSMOKE'):
                 try:
@@ -311,6 +320,9 @@ def main():
                     except Exception as e:say('no smoke from the last run:',repr(e)[:80])
                     if F_ is not None:fires.write(W+'smoke.dat',F_,us,fires.unpack(o_,us),TH,say);SM=W+'smoke.out';E=dict(SMOKE=W+'smoke.dat',SMOUT=SM)
                 except Exception as e:warn.append('smoke not worked out: '+repr(e)[:160])
+            import rapid
+            try:say('edges for the next Rapid runs %d KB'%(rapid.edges(type('Q',(dict,),{'__getitem__':lambda q,h:ST[h]})({h:0 for h in range(-3,58,3) if h in dict.keys(ST)}),TH,OUT+'edges.json',NOW.strftime('%Y-%m-%dT%H:%M:%SZ'))//1024));__import__('github').put('edges.json',OUT+'edges.json','edges')
+            except Exception as e:warn.append('NOTE no edges for Rapid: '+repr(e)[:160])
             f=None
             try: # OLF-Rapid has worked out the first day at 3 miles: only the second day is left
                 import rapid;E2={}
@@ -324,8 +336,6 @@ def main():
                 if os.path.exists(W+'smoke_now.raw') and not os.environ.get('NOSMOKE'):SM=W+'smoke_now.raw'
             except Exception as e:f=None;warn.append('the first day is not from Rapid, all 48 hours at 6 miles: '+repr(e)[:260]);say('NOTE',warn[-1])
             if f is None:f=us.run(ST,TH,[MT,tab],hours=int(os.environ.get('USH',48)),balloons=bal,cache=CD,log=say,env=E)
-            try:say('edges for the next Rapid runs %d KB'%(rapid.edges(type('Q',(dict,),{'__getitem__':lambda q,h:ST[h]})({h:0 for h in range(-3,58,3) if h in dict.keys(ST)}),TH,OUT+'edges.json',NOW.strftime('%Y-%m-%dT%H:%M:%SZ'))//1024))
-            except Exception as e:warn.append('NOTE no edges for Rapid: '+repr(e)[:160])
             if SM and os.path.exists(SM):
                 try:json.dump(fires.pack(SM,TH,us),open(OUT+'smoke.json','w'));os.remove(SM);say('smoke: highest near the ground now %.0f, in 24 hours %.0f; kept for the next run %d KB'%(f['smoke'][0].max(),f['smoke'][min(24,len(f['smoke'])-1)].max(),os.path.getsize(OUT+'smoke.json')//1024))
                 except Exception as e:warn.append('smoke not kept: '+repr(e)[:120])
@@ -337,7 +347,12 @@ def main():
                     except Exception as e:say('no lessons of the second day yet:',repr(e)[:80])
                     json.dump(rapid.second(f,us,TH,MT,o_,log=say),open(OUT+'d2.json','w'),separators=(',',':'))
             except Exception as e:warn.append('lessons of Rapid not used in the second day: '+repr(e)[:200])
+            f2=f
+            if TWO_ and f.get('rapid2') and int(os.environ.get('USH',48))==48 and not os.environ.get('NOMORE'):
+                try:f=rapid.more(us,ST,TH,CD,f,log=say,wait=lambda k:max(0,float(os.environ.get('LATE5',9300))-(time.time()-t0)))
+                except Exception as e:warn.append('days 3 to 5 of Rapid not used: '+repr(e)[:260])
             us.export(f,OUT+'us.json',run=iso(B0),an=iso(TH),made=NOW.strftime('%Y-%m-%dT%H:%M:%SZ'))
+            f=f2 # the soundings cover the first two days
             try:say('soundings',us.soundings(f,OUT,iso(B0),iso(TH),NOW.strftime('%Y-%m-%dT%H:%M:%SZ'))//1024,'KB')
             except Exception as e:warn.append('no soundings: '+repr(e)[:160])
             say('US model %.0f s'%(time.time()-tu),'stopped at hour %s'%f['stopped'] if f['stopped'] else '',os.path.getsize(OUT+'us.json')//1024,'KB')
@@ -355,7 +370,8 @@ def main():
                 json.dump({'made':TO['made'],'boxes':{k:b['track'] for k,b in bx.items()}},open(OUT+'tcbi.json','w'),separators=(',',':'))
             except Exception as e:warn.append('hurricane grid not used: '+repr(e)[:200])
     q=tohalf(slp(an));i=np.argmin(np.where(np.abs(da.la5)[:,None]<70,q,2000));say('deepest low now %.0f mb near %.0fN %.0fE'%(q.flat[i],da.la5[i//720],da.lo5[i%720]));[say('NOTE',w) for w in warn[:12]]
-    for f in glob.glob(W+'*.bin'):os.remove(f)
+    for f in glob.glob(W+'*.bin'):
+        if not __import__('re').match(r'((in|inc|st|sv)_)?le\d|cur_|ak_',os.path.basename(f)):os.remove(f) # the versions of the two weeks may still be running
     say('OK',iso(TH),cnt,'%.0f s'%(time.time()-t0))
 def thin(R,full,days,per): # which runs to let go: all of the last 'full' days stay, then 'per' a day back to 'days' days. R: oldest first -> (gone, kept)
     ti=lambda x:dt.datetime.strptime(x['made'][:19],'%Y-%m-%dT%H:%M:%S');R=sorted(R,key=ti)

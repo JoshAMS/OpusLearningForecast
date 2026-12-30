@@ -85,6 +85,10 @@ class Edges(dict): # the same as states for us.run, hours counted from T
             for k in('lnps','ts','t2'):x=np.zeros((oc.NLAT,oc.NLON),np.float32);x[a:b,c:d],o=dec(B,o);x[a:b,c:d]-=np.asarray(oc.S['zs'],np.float32)[a:b,c:d]/RT if k=='lnps' and s.o.get('v')==2 else 0;S[k]=x
             s.last[h]=S
         return s.last[h]
+class Far(dict): # near: the edges of the last long run for the hours ahead of every Rapid run; far: the last world run's own maps (16 miles) on to day 5, for the runs that go on that long
+    def __init__(s,near,far,first):
+        s.n,s.f=near,far;s.o=near.o;s.from_=min([h for h in far if h>=first] or [9999]);super().__init__({**{h:0 for h in near if h<s.from_},**{h:0 for h in far if h>=s.from_}})
+    def __getitem__(s,h):return (s.f if h>=s.from_ else s.n)[h]
 # ---- learning: the forecasts of the last day against the reports, by region, time of day and lead ----
 LEADS=(1,2,3,6,9,12,18,24);VAR=('T','D','S');CAP=(2.5,2.5,1.5);R0=(24.,-126.);DR=(3.,4.);RN=(9,16);NPT=300
 lc=lambda l:0 if l<=3 else 1 if l<=12 else 2
@@ -216,10 +220,10 @@ def export(f,us,L,T,made,path):
     lon=PB[0]+(np.arange(PW)+.5)*(PB[2]-PB[0])/PW;lat=PB[3]-(np.arange(PH)+.5)*(PB[3]-PB[1])/PH;LO,LA=np.meshgrid(lon,lat);J,I=us.ll2ij(LA,LO);inn=(J>=6)&(J<=us.NY-7)&(I>=6)&(I<=us.NX-7);c=np.where(inn.any(0))[0];x0,x1=int(c[0])//4*4,min(PW,-(-(int(c[-1])+1)//4)*4);J,I=J[:,x0:x1],I[:,x0:x1];g=lambda a:map_coordinates(np.asarray(a,np.float32),[J,I],order=1,mode='nearest')
     from scipy.ndimage import distance_transform_edt
     ed=np.clip((np.minimum(np.minimum(J,us.NY-1-J),np.minimum(I,us.NX-1-I))-5)/25,0,1);A=g(seam(us))*ed;U=lambda a,q,k=1:'data:image/jpeg;base64,'+base64.b64encode(cv2.imencode('.jpg',np.clip(np.rint(a if k==1 else cv2.resize(a.astype(np.float32),None,fx=1/k,fy=1/k,interpolation=cv2.INTER_AREA)),0,255).astype(np.uint8),[cv2.IMWRITE_JPEG_QUALITY,q])[1]).decode()
-    D=dict(area=us.AREA,t0=iso(T),made=made,box=PB,W=PW,H=PH,x0=x0,x1=x1,n=len(f['hours'])-1,A='data:image/png;base64,'+base64.b64encode(cv2.imencode('.png',np.rint(cv2.resize(A.astype(np.float32),None,fx=.25,fy=.25,interpolation=cv2.INTER_AREA)*255).astype(np.uint8))[1]).decode(),z=U(g(f['z'])/4000*255,86,2),T=[],R=[],Wd=[],U=[],Q=[],P=[])
+    D=dict(area=us.AREA,t0=iso(T),made=made,box=PB,W=PW,H=PH,x0=x0,x1=x1,n=int(f['hours'][-1]),**({} if int(f['hours'][-1])==len(f['hours'])-1 else {'hh':[int(h) for h in f['hours']]}),A='data:image/png;base64,'+base64.b64encode(cv2.imencode('.png',np.rint(cv2.resize(A.astype(np.float32),None,fx=.25,fy=.25,interpolation=cv2.INTER_AREA)*255).astype(np.uint8))[1]).decode(),z=U(g(f['z'])/4000*255,86,2),T=[],R=[],Wd=[],U=[],Q=[],P=[])
     for m,h in enumerate(f['hours']):
         D['T'].append(U((g(f['T2'][m])+60)/108*255,80,2));s=g(np.hypot(f['U10'][m],f['V10'][m]));D['Wd'].append(U(s*5.1,70,2))
-        r=g(np.maximum(f['rain'][m]-f['rain'][m-1],0)) if m else None;D['R'].append(U(np.where(r>.036,np.maximum(8,255*np.log(np.maximum(r,.036)/.036)/np.log(3000)),0),62) if m else None)
+        r=g(np.maximum(f['rain'][m]-f['rain'][m-1],0))/max(int(h-f['hours'][m-1]),1) if m else None;D['R'].append(U(np.where(r>.036,np.maximum(8,255*np.log(np.maximum(r,.036)/.036)/np.log(3000)),0),62) if m else None)
         if h%3==0:D['P'].append(U((g(f['SLP'][m])-935)/130*255,88,4));D['U'].append(U((g(f['T850'][m])+50)/88*255,78,4));D['Q'].append(U(g(f['RH2'][m])*2.55,74,4))
     s=json.dumps(D,separators=(',',':'));open(path,'w').write(s);return len(s)
 # ---- for the long runs: the three strips put together on the 6-mile grid ----
@@ -236,7 +240,7 @@ def blend(parts): # [(at, [...,row,column])] -> sum of the strips and their weig
         c,q,sh=place(at,*a.shape[-2:])
         if A is None:A=np.zeros(a.shape[:-2]+sh,np.float32);W_=np.zeros(sh,np.float32)
         A[c]+=a*q;W_[c[1:]]+=q
-    return A/np.maximum(W_,1e-6),np.clip(W_,0,1)
+    A/=np.maximum(W_,1e-6);return A,np.clip(W_,0,1)
 def picture(B,path=None,L=30): # B: [(at, bytes)] states at 6 miles -> weight, six ground fields, eight fields of the air; path: also as us.c reads it with INIT
     U=[(at,)+unpack(b,L,ground6()[at[1]//2+40:at[1]//2+40+at[3]//2,at[0]//2+68:at[0]//2+68+at[2]//2]) for at,b in B];S,w=blend([(a,x) for a,x,_ in U]);M,_=blend([(a,y) for a,_,y in U])
     if path: # one file for each strip: us.c takes them in from west to east, each fades into what is there already
@@ -278,15 +282,19 @@ def day(o,L=30):
     for k in range(5):x,p=dec(B,p);c.append((np.exp(x) if k==2 else x)[:,None])
     for v in range(4):x,p=dec(B,p);x=x.reshape(o['n3'],L,*x.shape[1:]);c.append(np.exp(x) if v==3 else x)
     R['columns']=np.concatenate(c,1);return R
+to_={} # how far the strips go this time
 def take(part,want,D=None,wait=0,log=print,every=45): # what the strips have handed on (hand()), all three from the hour 'want'. Waits up to 'wait' seconds. -> True when the files are here
     import github;D=D or W;t0=time.time();ok={}
+    if part>2 and (len(to_)<3 or min(to_.values())<24*part):log('Rapid of %s goes to hour %d only'%(iso(want),min(to_.values(),default=48)));return False
     while True:
         for a in 'wme':
             if a in ok:continue
             try:
                 p=D+'hand_%s%d.json'%(a,part);github.one('day.json',p,'%s_%s%d'%(HAND,a,part));o=json.load(open(p));os.remove(p)
                 if o['T']!=want:continue
-                for k,n in(('day','rday'),('end','rends'),('day2','rday2')):
+                if 'to' in o:to_[a]=int(o['to'])
+                if o.get('none'):log('strip %s of Rapid has no part %d'%(a,part));return False
+                for k,n in(('day','rday'),('end','rends'),*(('day%d'%z,'rday%d'%z) for z in range(2,6))):
                     if k in o:json.dump(o[k],open(D+'%s_%s.json'%(n,a),'w'))
                 ok[a]=1
             except Exception as e:last=repr(e)[-120:]
@@ -299,7 +307,9 @@ def day_pictures(us,D=None,kind='day'): # the columns of Rapid's first day, ever
     from scipy.ndimage import map_coordinates
     F=files(kind,D)
     if len(F)<3 or max(f['T'] for f in F)-min(f['T'] for f in F)>1:return {}
-    X=[(f['at'],[f['T']+f['h'][0],f['T']+f['h'][1]],day(f)['columns']) for f in F];hs=[h for h in range(max(x[1][0] for x in X),min(x[1][1] for x in X)+1) if h%3==0];z=us.fixed()['z'];L=us.L;y,x=np.mgrid[0:us.NY,0:us.NX]/2.;up=lambda a:map_coordinates(a,[y,x],order=1,mode='nearest');c,e=np.cos(us.ROT),np.sin(us.ROT)
+    def cols(f): # on the disk, not in memory: the big run beside this one needs that
+        p=(D or W)+'dp_%s_%s.npy'%(kind,f['area']);np.save(p,day(f)['columns'].astype(np.float32));return np.load(p,mmap_mode='r')
+    X=[(f['at'],[f['T']+f['h'][0],f['T']+f['h'][1]],cols(f)) for f in F];F=None;hs=[h for h in range(max(x[1][0] for x in X),min(x[1][1] for x in X)+1) if h%3==0];z=us.fixed()['z'];L=us.L;y,x=np.mgrid[0:us.NY,0:us.NX]/2.;up=lambda a:map_coordinates(a,[y,x],order=1,mode='nearest');c,e=np.cos(us.ROT).astype(np.float32),np.sin(us.ROT).astype(np.float32)
     def one(h): # only when it is asked for: all hours together would need too much memory
         a,w=blend([(at,c_[[q for q in range(r[0],r[1]+1) if q%3==0].index(h)]) for at,r,c_ in X]);g=lambda b,d:up(np.where(w>.01,b,d));u,v=(np.stack([g(b,0) for b in a[5+n*L:5+(n+1)*L]]) for n in(1,2));return {'ps':g(a[0],1e5),'T':np.stack([g(b,280.) for b in a[5:5+L]]),'u':u*c+v*e,'v':-u*e+v*c,'q':np.stack([g(b,1e-3) for b in a[5+3*L:]]),'z':z,'w':up(w)}
     O={int(h):(lambda h=h:one(h)) for h in hs}
@@ -323,11 +333,11 @@ def long_us(us,ST,TH,cache,log=print,hours=48,env=None,D=None): # the forecast f
     col,Wc=blend([(a,d['columns'][first(h,T_):first(h,T_)+len(k3)]) for a,h,T_,d in X]);X=None
     # around the lower 48: the world run
     j=np.interp(-us.LA,-oc.LAT,np.arange(oc.NLAT));i=(us.LO%360)/360*oc.NLON;at=lambda f:map_coordinates(np.concatenate([f,f[:,:4]],1),[j,i],order=1);FX=us.fixed();zz=(at(oc.S['zs'])/oc.G-FX['z'])*.0065;Q={};hs=[h for h in range(0,E+4,3)]
-    for h in hs:s=ST[h];sl=lambda k:np.asarray(s[k],np.float32) if k in s else np.zeros_like(s['lnps']);t2=sl('t2');Q[h]=dict(T2=at(t2)-273.15+zz,RH2=at(np.clip(s['q'][-1]/oc.qsat(t2,np.exp(s['lnps'])),.03,1))*100,U10=at(sl('u10')),V10=at(sl('v10')),SLP=at(oc.slp(s)),T850=at(oc.onp(s['T'],s['lnps'],850,True))-273.15,rain=at(sl('rain')),outer={k:np.asarray(s[k]) for k in('lnps','T','q','t2','u10','v10','rain') if k in s})
+    for h in hs:s=ST[h];sl=lambda k:np.asarray(s[k],np.float32) if k in s else np.zeros_like(s['lnps']);t2=sl('t2');Q[h]=dict(T2=at(t2)-273.15+zz,RH2=at(np.clip(s['q'][-1]/oc.qsat(t2,np.exp(s['lnps'])),.03,1))*100,U10=at(sl('u10')),V10=at(sl('v10')),SLP=at(oc.slp(s)),T850=at(oc.onp(s['T'],s['lnps'],850,True))-273.15,rain=at(sl('rain')),outer=us.slim(s))
     def gl(v,h):a=h//3*3;f=(h-a)/3;return Q[a][v] if f==0 else Q[a][v]*(1-f)+Q[a+3][v]*f
     f={v:np.stack([W1*R[v][h]+(1-W1)*(gl(v,h) if v!='snow' else 0) for h in range(E+1)]).astype(np.float32) for v in HV};dr=np.stack([W1*R['dr'][h]+(1-W1)*np.maximum(gl('rain',h)-gl('rain',h-1),0) if h else W1*0 for h in range(E+1)]);f['rain']=np.cumsum(dr,0).astype(np.float32);f['snow']=f['snow']-f['snow'][:1]
     for v in V3:y={h:W1*R[v][n]+(1-W1)*(Q[h][v] if v in Q[h] else 0) for n,h in enumerate(k3)};f[v]=np.stack([y[h//3*3] if h%3==0 or h//3*3+3 not in y else y[h//3*3]*(1-h%3/3)+y[h//3*3+3]*(h%3/3) for h in range(E+1)]).astype(np.float32)
-    gc=us.run(ST,TH,[],hours=E//3*3,cache=cache,log=lambda *a:None,start=0,fill=True,nudge=False);assert len(gc)==len(k3),(len(gc),len(k3));col=Wc*col+(1-Wc)*gc;gc=None;log('first day from Rapid of %s (hours 0 to %d) put together, %.0f s'%(iso(T),E,time.time()-t))
+    gc=us.run(ST,TH,[],hours=E//3*3,cache=cache,log=lambda *a:None,start=0,fill=True,nudge=False);assert len(gc)==len(k3),(len(gc),len(k3));Wc=np.asarray(Wc,np.float32);col=np.asarray(col,np.float32);col*=Wc;gc*=1-Wc;col+=gc;gc=None;log('first day from Rapid of %s (hours 0 to %d) put together, %.0f s'%(iso(T),E,time.time()-t))
     if len({f_['T'] for f_ in files('day2',D)})==1 and len(files('day2',D))==3 and files('day2',D)[0]['T']==T and len(FT)==3 and set(FT.values())=={T}:
         try:return second3(us,ST,TH,cache,f,col,Q,E,T,hours,FX,at,zz,D,log)
         except Exception as e:log('NOTE the second day at 3 miles could not be put together, 6 miles instead:',repr(e)[:260])
@@ -347,7 +357,7 @@ def second3(us,ST,TH,cache,f0,col0,Q0,E,T,hours,FX,at,zz,D=None,log=print): # th
     k3=[h for h in range(E,hours+1) if (h+TH)%3==0];first=lambda h:[x for x in range(h[0],h[1]+1) if (x+T)%3==0].index(TH+k3[0]-T)
     for v in V3:R[v],_=blend([(a,d[v][first(h):first(h)+len(k3)]) for a,h,d in X])
     col,Wc=blend([(a,d['columns'][first(h):first(h)+len(k3)]) for a,h,d in X]);X=None;Q={}
-    for h in range(E//3*3,hours+1,3):s=ST[h];sl=lambda k:np.asarray(s[k],np.float32) if k in s else np.zeros_like(s['lnps']);t2=sl('t2');Q[h]=dict(T2=at(t2)-273.15+zz,RH2=at(np.clip(s['q'][-1]/oc.qsat(t2,np.exp(s['lnps'])),.03,1))*100,U10=at(sl('u10')),V10=at(sl('v10')),SLP=at(oc.slp(s)),T850=at(oc.onp(s['T'],s['lnps'],850,True))-273.15,rain=at(sl('rain')),outer={k:np.asarray(s[k]) for k in('lnps','T','q','t2','u10','v10','rain') if k in s})
+    for h in range(E//3*3,hours+1,3):s=ST[h];sl=lambda k:np.asarray(s[k],np.float32) if k in s else np.zeros_like(s['lnps']);t2=sl('t2');Q[h]=dict(T2=at(t2)-273.15+zz,RH2=at(np.clip(s['q'][-1]/oc.qsat(t2,np.exp(s['lnps'])),.03,1))*100,U10=at(sl('u10')),V10=at(sl('v10')),SLP=at(oc.slp(s)),T850=at(oc.onp(s['T'],s['lnps'],850,True))-273.15,rain=at(sl('rain')),outer=us.slim(s))
     def gl(v,h):a=h//3*3;x=(h-a)/3;return Q[a][v] if x==0 else Q[a][v]*(1-x)+Q[a+3][v]*x
     N=range(E+1,hours+1);g={v:np.stack([W1*R[v][h-E]+(1-W1)*(gl(v,h) if v!='snow' else 0) for h in N]).astype(np.float32) for v in HV};g['snow']=f0['snow'][E]+np.maximum.accumulate(np.stack([W1*(R['snow'][h-E]-R['snow'][0]) for h in N]).astype(np.float32),0)
     g['rain']=f0['rain'][E]+np.cumsum(np.stack([W1*R['dr'][h-E]+(1-W1)*np.maximum(gl('rain',h)-gl('rain',h-1),0) for h in N]),0).astype(np.float32);f=dict(f0);e0=k3[0]
@@ -358,10 +368,48 @@ def second3(us,ST,TH,cache,f0,col0,Q0,E,T,hours,FX,at,zz,D=None,log=print): # th
             a=h//3*3;return y[a] if h==a or a+3 not in y else y[a]*(1-(h-a)/3)+y[a+3]*((h-a)/3)
         g[v]=np.stack([w(h) for h in N]).astype(np.float32)
         for h in range(E//3*3+1,E+1):f[v][h]=w(h) if h<e0 else f[v][h]
-    gc=us.run(ST,TH,[],hours=hours,cache=cache,log=lambda *a:None,start=k3[0],fill=True,nudge=False);assert len(gc)==len(k3),(len(gc),len(k3));col=Wc*col+(1-Wc)*gc;gc=None
+    gc=us.run(ST,TH,[],hours=hours,cache=cache,log=lambda *a:None,start=k3[0],fill=True,nudge=False);assert len(gc)==len(k3),(len(gc),len(k3));Wc=np.asarray(Wc,np.float32);col=np.asarray(col,np.float32);col*=Wc;gc*=1-Wc;col+=gc;gc=None
     jump={v:round(float(np.sqrt(np.mean((g[v][0]-f[v][E])[40:-40,100:-100]**2))),2) for v in('T2','U10','SLP')};usual={v:round(float(np.sqrt(np.mean((g[v][1]-g[v][0])[40:-40,100:-100]**2))),2) for v in jump};log('change over the seam hour',jump,'the hour after',usual)
     for v in HV+V3+('rain',):f[v]=np.concatenate([f[v],g[v]])
     k0=len(col0)-(1 if k3[0]==(len(col0)-1)*3 else 0);f.update(columns=np.concatenate([col0[:k0],col]),hours=np.arange(hours+1),stopped=None,t0=float(TH),z=FX['z'],land=FX['land'],outer={**{h:q['outer'] for h,q in Q0.items() if h<=E},**{h:q['outer'] for h,q in Q.items()}},rapid=int(T),rapidE=E,rapid2=1);assert len(f['columns'])==hours//3+1 and all(len(f[v])==hours+1 for v in HV+V3+('rain',)),([len(f[v]) for v in HV+V3],len(f['columns']));log('second day at 3 miles put together, %.0f s'%(time.time()-t));return f
+def more(us,ST,TH,cache,f0,D=None,wait=lambda k:0,log=print): # days 3 to 5 of the strips behind the two days f0 (hours 0 to 48 of the run that starts at TH): a map every 3 hours. -> f0 with more hours, as far as all three strips are there
+    import oc;from scipy.ndimage import map_coordinates
+    T=int(f0['rapid']);t=time.time();n0=int(f0['hours'][-1]);assert n0==48 and f0.get('rapid2'),'the two days are not from Rapid'
+    j=np.interp(-us.LA,-oc.LAT,np.arange(oc.NLAT));i=(us.LO%360)/360*oc.NLON;at=lambda f:map_coordinates(np.concatenate([f,f[:,:4]],1),[j,i],order=1);FX=us.fixed();zz=(at(oc.S['zs'])/oc.G-FX['z'])*.0065
+    N={v:[] for v in HV+V3+('rain',)};hs=[];O={};DR={};later_={};rain=rb=f0['rain'][-1];snow=f0['snow'][-1];g0=at(np.asarray(ST[n0]['rain'],np.float32));reach=n0
+    X=[(o['at'],o['h'],day(o)) for o in files('day2',D) if o['T']==T] # the rain between hour 48 of this run and hour 48 of Rapid's
+    if len(X)==3:
+        reach=min(h[1] for _,h,_ in X)+T-TH
+        for h in range(n0+1,reach+1):DR[h],_=blend([(a,np.maximum(d['dr'][h+TH-T-r[0]],0)) for a,r,d in X])
+    X=None
+    for k in range(3,6):
+        if not (len(files('day%d'%k,D))==3 and all(o['T']==T for o in files('day%d'%k,D))) and not take(k,T,D,wait=wait(k),log=log,every=30):break
+        F=files('day%d'%k,D)
+        try:
+            X=[(o['at'],o['h'],day(o)) for o in F];a0=max(h[0] for _,h,_ in X)+T-TH;b0=min(h[1] for _,h,_ in X)+T-TH;assert a0<=reach+1,(a0,reach)
+            K=[h for h in range(n0+3,b0+1,3) if h>=a0 and h not in hs and h in ST];assert K,'nothing new'
+            for h in range(a0+1,b0+1):DR[h],W1=blend([(a,np.maximum(d['dr'][h+TH-T-r[0]],0)) for a,r,d in X])
+            s0,_=blend([(a,d['snow'][0]) for a,r,d in X]);third=lambda r,h:[x for x in range(r[0],r[1]+1) if (x+T)%3==0].index(h+TH-T);new={v:[] for v in N};cl=[]
+            for h in K:
+                s=ST[h];sl=lambda q:np.asarray(s[q],np.float32) if q in s else np.zeros_like(s['lnps']);t2=sl('t2');G_=dict(T2=at(t2)-273.15+zz,RH2=at(np.clip(s['q'][-1]/oc.qsat(t2,np.exp(s['lnps'])),.03,1))*100,U10=at(sl('u10')),V10=at(sl('v10')),SLP=at(oc.slp(s)),T850=at(oc.onp(s['T'],s['lnps'],850,True))-273.15,smoke=0);g1=at(sl('rain'))
+                for v in('T2','RH2','U10','V10'):x,W1=blend([(a,d[v][h+TH-T-r[0]]) for a,r,d in X]);new[v].append((W1*x+(1-W1)*G_[v]).astype(np.float32))
+                for v in V3:x,_=blend([(a,d[v][third(r,h)]) for a,r,d in X]);new[v].append((W1*x+(1-W1)*G_[v]).astype(np.float32))
+                x,_=blend([(a,d['snow'][h+TH-T-r[0]]) for a,r,d in X]);new['snow'].append((snow+W1*np.maximum(x-s0,0)).astype(np.float32));rain=(rain+W1*sum(DR.get(q,0.) for q in(h-2,h-1,h))+(1-W1)*np.maximum(g1-g0,0)).astype(np.float32);g0=g1;new['rain'].append(rain)
+                cl.append(blend([(a,d['columns'][third(r,h)]) for a,r,d in X]));O[h]=us.slim(s)
+            gc=us.run(ST,TH,[],hours=K[-1],cache=cache,log=lambda *a:None,start=K[0],fill=True,nudge=False);assert len(gc)==len(K),(len(gc),len(K));cl=np.stack([(w*c+(1-w)*q).astype(np.float32) for (c,w),q in zip(cl,gc)]);gc=None;bad=[v for v in new if not np.isfinite(new[v]).all()];assert not bad,bad
+        except Exception as e:log('NOTE day %d at 3 miles could not be put together:'%k,repr(e)[:260]);break
+        last=new['snow'][-1]
+        for v in N:N[v]+=new[v]
+        try: # thunderstorms and fog of this day: its columns of air are not kept, five days of them would not fit in memory
+            import hazards;f_={'hours':[K[0]-3]+K,'columns':cl,'rain':np.stack([rb]+new['rain']),**{v:np.stack([new[v][0]]+new[v]) for v in('RH2','U10','V10')}};S_,F_,_=hazards.haz(f_,us.AH,us.BH_,first=K[0]);later_.update({h:(S_[i],F_[i]) for i,h in enumerate(K)})
+        except Exception as e:log('NOTE no thunderstorms and fog on day %d:'%k,repr(e)[:160])
+        rb=rain;hs+=K;cl=None;reach=b0
+        # snow of the hours after the last map of this day
+        x,_=blend([(a,d['snow'][b0+TH-T-r[0]]) for a,r,d in X]);snow=np.maximum(last,snow+W1*np.maximum(x-s0,0));X=None;log('day %d at 3 miles put together, hours %d to %d'%(k,K[0],K[-1]),flush=True)
+    if not hs:return f0
+    f=dict(f0)
+    for v in N:f[v]=np.concatenate([f0[v],np.stack(N[v]).astype(np.float32)])
+    f.update(hours=np.array(list(f0['hours'])+hs),later=later_,outer={**f0['outer'],**O});log('days 3 to 5: %d maps to hour %d, %.0f s'%(len(hs),hs[-1],time.time()-t));return f
 LEAD2=(27,33,39,45,48)
 def second(f,us,TH,MT,old,D=None,log=print): # what Rapid has learned goes on into the second day of the long run, as far as the reports show that it helps there; what is left over the long run learns itself. Changes f, gives what to remember
     G=files('end',D);E=int(f['rapidE']) if 'rapidE' in f else int(f['rapid'])+24-TH if not G else int(G[0]['h'])-TH;L=Learn(old or {},LEAD2);say_=L.check(MT,TH);la,lo=us.LA[4::8,4::8],us.LO[4::8,4::8];K=[]
@@ -412,6 +460,11 @@ def main():
     if TM<T:say('NOTE the reports of',iso(T)[11:16],'are not out yet: goes ahead with those up to',iso(TM)[11:16],'and the radar')
     st=json.load(open(W+'rstate_%s.json'%A)) if os.path.exists(W+'rstate_%s.json'%A) else {}
     if st.get('T')==T and not os.environ.get('AGAIN'):say('NO NEW RUN: hour already done');return
+    if not os.environ.get('NOW') and not os.environ.get('NOLATER'): # the long run puts its edges on GitHub as soon as it has them, long before it is through
+        try:
+            import github;github.one('edges.json',W+'edges_new.json','edges');new_=json.load(open(W+'edges_new.json'))['t0'];old_=json.load(open(W+'edges.json'))['t0'] if os.path.exists(W+'edges.json') else ''
+            if new_>old_ and hr(new_)<=T:os.replace(W+'edges_new.json',W+'edges.json');say('newer edges from GitHub:',new_)
+        except Exception as e:say('edges as they came with the run:',repr(e)[-120:])
     E=Edges(W+'edges.json',T);mem=Learn(json.load(open(W+'rmem_%s.json'%A)) if os.path.exists(W+'rmem_%s.json'%A) else {'since':iso(T)});say('strip',A,'start of the forecast',iso(T),'edges from',E.o['t0'],'to',max(E))
     HR=min(25,max(E),int(os.environ.get('HRS',25)));assert HR>=3 and min(E)<=0,'edges too old';pend_=list(mem.pend)
     try:say(mem.year(T))
@@ -540,8 +593,8 @@ def edgesmoke(F,us,T,path):
     A/=np.maximum(W_,1e-3)[:,None];c=(Ellipsis,slice(us.OJ//8,(us.OJ+us.NY)//8),slice(us.OI//8,(us.OI+us.NX)//8))
     with open(path,'wb') as f:f.write(np.array([len(HH)]+[h-T for h in HH],'<f4').tobytes());f.write(A[c].astype('<f4').tobytes())
     return True
-# ---- on to 48 hours: the run before each long run does not stop after its first day ----
-HAND='rapid48';LAST=48;LIVE48=True;SH2=(.9,.9,.2) # how much of what was learned for hour 24 (temperature, dew point, wind) counts on the second day
+# ---- on to day 5: the run before each long run does not stop after its first day ----
+HAND='rapid48';LAST=int(os.environ.get('LASTH',120));LIVE48=True;SH2=(.9,.9,.2) # how much of what was learned for hour 24 (temperature, dew point, wind) counts on the second day
 def later(now): # is this the run of the hour before a long run? They start at 1:12, 5:12 and 9:12, morning and evening, in New York
     if os.environ.get('GOON'):return os.environ['GOON']=='1'
     from zoneinfo import ZoneInfo;return now.replace(tzinfo=dt.timezone.utc).astimezone(ZoneInfo('America/New_York')).hour%4==0
@@ -551,45 +604,65 @@ def hand(o,part,A,say=print): # for the long runs: one file on a branch of its o
     for k in range(4):
         try:import github;github.put('day.json',p,'%s_%s%d'%(HAND,A,part));say('handed to the long runs: part %d, %d KB'%(part,os.path.getsize(p)//1024));return
         except Exception as e:say('NOTE not handed on:',repr(e)[-160:]);time.sleep(5+5*k)
-def go():
+def go(): # from the end of the first day on, a day at a time. Every finished day is handed to the long runs at once
     import us;t0=time.time();say=lambda *a:print(*a,flush=True);A=us.AREA;Z=dict(np.load(W+'go.npz'));T,HR=int(Z['T']),int(Z['HR']);made=str(Z['made']);rd=lambda n:json.load(open(W+'out/%s_%s.json'%(n,A)));CD=os.environ.get('CACHE') or W+'dl'
-    q=rd('rend');hand({'T':T,'made':made,'day':rd('rday'),'end':{k:v for k,v in q.items() if k not in('s','s2')}},1,A,say)
-    E=Edges(W+'edges.json',T);H2=min(LAST,int(max(E)));say('strip',A,'goes on from hour',HR,'to',H2,'edges from',E.o['t0']);w=rim(us.NY,us.NX)
-    with open(W+'go2.raw','wb') as o: # a kept state as us.c reads it: its weight first
-        o.write(w.astype('<f4').tobytes())
-        with open(W+'go.raw','rb') as i:__import__('shutil').copyfileobj(i,o,1<<24)
-    os.remove(W+'go.raw');env={'COLS':'4','COLOFF':str(T%3),'INIT':W+'go2.raw'}
+    E=Edges(W+'edges.json',T)
+    try: # the last world run left its maps for days 2 to 5
+        if not os.path.exists(W+'edges5.json'):
+            import github;github.one('edges5.json',W+'edges5.json','edges5')
+        B=Edges(W+'edges5.json',T)
+        if max(B)>max(E):E=Far(E,B,HR-2);say('edges from the world run of',B.o['t0'],'for hours',E.from_,'to',max(E))
+    except Exception as e:say('NOTE no edges for days 3 to 5:',repr(e)[-200:])
+    H2=min(LAST,int(max(E)));ends=[h for h in range(48,LAST+1,24) if h<=H2] or [H2];say('strip',A,'goes on from hour',HR,'to',ends[-1],'edges from',E.o['t0']);w=rim(us.NY,us.NX);q=rd('rend');hand({'T':T,'made':made,'to':ends[-1],'day':rd('rday'),'end':{k:v for k,v in q.items() if k not in('s','s2')}},1,A,say);raw=W+'go.raw';env={'COLS':'4','COLOFF':str(T%3)}
     if not os.environ.get('NOCUR') and __import__('glob').glob(W+'cur_*.bin')+__import__('glob').glob(W+'cur*.npy'):os.environ['CURD']=W
     if not os.environ.get('NOSMOKE'):
         try:
             import fires;F_=fires.fetch(T,CD+'/fire',say)
             if F_ is not None:fires.write(W+'smoke3.dat',F_,us,None,T,say);env['SMOKE']=W+'smoke3.dat'
         except Exception as e:say('NOTE smoke not worked out:',repr(e)[:160])
-    g=None
-    for k in range(2):
-        d=float(Z['dt']) if k==0 else {60.:40.,45.:30.}.get(float(Z['dt']),30.)
-        try:g=us.run(E,T,[],hours=H2,cache=CD,log=say,env=env,start=HR,nudge=False,radar=False,dt_=d)
-        except Exception as e:say('REPAIR the way to 48 hours did not work:',repr(e)[:200]);continue
-        if not g['stopped']:break
-        say('REPAIR it broke off at hour',g['stopped'])
-    os.remove(W+'go2.raw')
-    if g is None or (g['stopped'] or 99)<40:raise RuntimeError('no second day')
-    n=min(len(g['hours']),int(g['stopped'] or 999)-HR);H=[int(h) for h in g['hours'][:n]];say('hours %d to %d'%(H[0],H[-1]))
-    dayfile(g,us,T,W+'out/rday2_%s.json'%A);hand({'T':T,'made':made,'day2':rd('rday2')},2,A,say)
-    mem=Learn(rd('rmem'))
-    try: # hours 30 to 48 at the stations of the first day, for the library
-        import atstations;u_=atstations.unpack(json.load(open(W+'out/st1_%s.json'%A)));m_=np.stack([u_['la'],u_['lo'],u_['el']],1);y_,x_=us.ll2ij(m_[:,0],m_[:,1]);L_=[l for l in(30,36,42,48) if H[0]<l<=H[-1]];q_=np.asarray(g['rain'],float);r_=atpoints(us,{**g,'rain':q_-q_[0]+Z['rain'][min(HR-24,len(Z['rain'])-1)]},g,m_,x_,y_,L_,mem,T,first=HR);d_=json.dumps(atstations.rapid(A,T,made,L_,m_,r_.pop('z'),r_.pop('swe'),r_,2));open(W+'out/st2_%s.json'%A,'w').write(d_);say('second day at %d stations: %d KB for the library'%(len(m_),len(d_)//1024))
-    except Exception as e:say('NOTE station forecasts of the second day not kept:',repr(e)[:200])
-    # the maps for the page, hours 24 to 48: what was learned for hour 24 stays in, and the rain of the mountains
-    s4=lambda a:cv2.resize(a.astype(np.float32),(us.NX,us.NY),interpolation=cv2.INTER_LINEAR);la,lo=us.LA[4::8,4::8],us.LO[4::8,4::8];td=lambda t,rh:(lambda q:243.5*q/(17.67-q))(np.log(np.clip(rh,2,100)/100)+17.67*t/(t+243.5));nk=HR-24+1 # hours of the first day that are used again
-    ff={k:np.concatenate([Z[k][:nk],np.asarray(g[k][1:n],np.float32)]) for k in('T2','RH2','U10','V10','SLP','T850')}
-    for i,h in enumerate(H[1:],nk):
-        c=[s4(mem.field(v,24,(T+h)%24,la,lo))*SH2[v] for v in range(3)];t=ff['T2'][i];x=td(t,ff['RH2'][i])+c[1];t=t+c[0];x=np.minimum(x,t);ff['T2'][i]=t;ff['RH2'][i]=np.clip(100*np.exp(17.67*x/(x+243.5)-17.67*t/(t+243.5)),2,100);w=np.hypot(ff['U10'][i],ff['V10'][i]);y=np.clip((w+c[2])/np.maximum(w,.5),.6,1.6);ff['U10'][i]*=y;ff['V10'][i]*=y
-    dr=np.maximum(np.diff(g['rain'][:n],axis=0),0)
-    if 'P' in Z:P=cv2.resize(Z['P'].astype(np.float32),(Z['P'].shape[1]*4,Z['P'].shape[0]*4),interpolation=cv2.INTER_LINEAR);P=np.pad(P,((0,us.NY-P.shape[0]),(0,us.NX-P.shape[1])),mode='edge');dr=dr*P;say('rain of the mountains: %.0f%% left where it is cut most'%(100*P.min()))
-    r0=Z['rain'][:nk];ff['rain']=np.concatenate([r0,r0[-1]+np.cumsum(dr,0)]);m=len(ff['T2']);ff.update(hours=np.arange(m),z=us.fixed()['z']);k=export(ff,us,us.L,T+24,made,W+'out/rapid2_%s.json'%A)
-    jump={v:round(float(np.sqrt(np.mean((ff[v][nk]-ff[v][nk-1])[20:-20,20:-20]**2))),2) for v in('T2','U10','SLP')};usual={v:round(float(np.sqrt(np.mean((ff[v][nk+1]-ff[v][nk])[20:-20,20:-20]**2))),2) for v in jump};say('change over the seam hour',jump,'the hour after',usual,'| rain of the second day %.2f mm'%(ff['rain'][-1]-ff['rain'][0]).mean())
-    say('READY TO SAVE 48 h, %.0f s'%(time.time()-t0),iso(T),'to +%d h, maps %d KB'%(24+m-1,k//1024))
+    mem=Learn(rd('rmem'));KT=('T2','RH2','U10','V10','SLP','T850');nk=HR-24+1 # hours of the first day that are used again
+    ff={k:[Z[k][:nk]] for k in KT};rr=[Z['rain'][:nk]];HH=list(range(24,HR+1));P=None;at_=[];r0=0.;last=HR;fast=float(Z['dt'])
+    if 'P' in Z:P=cv2.resize(Z['P'].astype(np.float32),(Z['P'].shape[1]*4,Z['P'].shape[0]*4),interpolation=cv2.INTER_LINEAR);P=np.pad(P,((0,us.NY-P.shape[0]),(0,us.NX-P.shape[1])),mode='edge');say('rain of the mountains: %.0f%% left where it is cut most'%(100*P.min()))
+    la,lo=us.LA[4::8,4::8],us.LO[4::8,4::8];s4=lambda a:cv2.resize(a.astype(np.float32),(us.NX,us.NY),interpolation=cv2.INTER_LINEAR);td=lambda t,rh:(lambda q:243.5*q/(17.67-q))(np.log(np.clip(rh,2,100)/100)+17.67*t/(t+243.5))
+    try:import atstations;u_=atstations.unpack(json.load(open(W+'out/st1_%s.json'%A)));m_=np.stack([u_['la'],u_['lo'],u_['el']],1);y_,x_=us.ll2ij(m_[:,0],m_[:,1])
+    except Exception as e:u_=None;say('NOTE no station forecasts of the later days:',repr(e)[:160])
+    for day_,end in enumerate(ends,2):
+        t1=time.time()
+        with open(W+'go2.raw','wb') as o: # a kept state as us.c reads it: its weight first
+            o.write(w.astype('<f4').tobytes())
+            with open(raw,'rb') as i:__import__('shutil').copyfileobj(i,o,1<<24)
+        os.remove(raw);raw=W+'gn.raw';g=None;env['INIT']=W+'go2.raw'
+        if end<ends[-1]:env['SAVE']='%d=%s'%(end,raw)
+        else:env.pop('SAVE',None)
+        for k in range(2):
+            d=fast if k==0 else {60.:40.,45.:30.}.get(fast,30.)
+            try:g=us.run(E,T,[],hours=end,cache=CD,log=say,env=dict(env),start=last,nudge=False,radar=False,dt_=d)
+            except Exception as e:say('REPAIR the way to hour %d did not work:'%end,repr(e)[:200]);continue
+            if not g['stopped']:break
+            say('REPAIR it broke off at hour',g['stopped'])
+        os.remove(W+'go2.raw')
+        if day_==2 and (g is None or (g['stopped'] or 99)<40):raise RuntimeError('no second day')
+        if day_>2 and (g is None or g['stopped']):say('NOTE day %d did not work, the run ends at hour %d'%(day_,last));[hand({'T':T,'made':made,'none':1},x,A,say) for x in range(day_,len(ends)+2)];break
+        n=min(len(g['hours']),int(g['stopped'] or 999)-last);H=[int(h) for h in g['hours'][:n]];say('hours %d to %d'%(H[0],H[-1]))
+        dayfile(g,us,T,W+'out/rday%d_%s.json'%(day_,A));hand({'T':T,'made':made,'day%d'%day_:rd('rday%d'%day_)},day_,A,say)
+        if u_ is not None:
+            try: # every 6, later every 12 hours at the stations of the first day, for the library
+                L_=[l for l in((30,36,42,48) if day_==2 else (end-12,end)) if H[0]<l<=H[-1]];q_=np.asarray(g['rain'],float);r_=atpoints(us,{**g,'rain':q_-q_[0]+(Z['rain'][min(HR-24,len(Z['rain'])-1)] if day_==2 else rt)},g,m_,x_,y_,L_,mem,T,first=last);at_.append((L_,r_))
+                k_={k:np.concatenate([x[1][k] for x in at_]) for k in at_[0][1] if k not in('z','swe')};d_=json.dumps(atstations.rapid(A,T,made,sum([x[0] for x in at_],[]),m_,at_[0][1]['z'],at_[0][1]['swe'],k_,2));open(W+'out/st2_%s.json'%A,'w').write(d_);say('later days at %d stations: %d KB for the library'%(len(m_),len(d_)//1024))
+            except Exception as e:say('NOTE station forecasts of day %d not kept:'%day_,repr(e)[:200])
+        # the maps for the page: hour by hour to 48, every 3 hours from there on. What was learned for hour 24 stays in, less from day to day, and the rain of the mountains
+        pick=[i for i in range(1,n) if day_==2 or H[i]%3==0];x_new={k:np.asarray(g[k],np.float32)[pick] for k in KT}
+        for i,h in enumerate([H[p] for p in pick]):
+            c=[s4(mem.field(v,24,(T+h)%24,la,lo))*SH2[v]*.8**(day_-2) for v in range(3)];t=x_new['T2'][i];x=td(t,x_new['RH2'][i])+c[1];t=t+c[0];x=np.minimum(x,t);x_new['T2'][i]=t;x_new['RH2'][i]=np.clip(100*np.exp(17.67*x/(x+243.5)-17.67*t/(t+243.5)),2,100);q=np.hypot(x_new['U10'][i],x_new['V10'][i]);y=np.clip((q+c[2])/np.maximum(q,.5),.6,1.6);x_new['U10'][i]*=y;x_new['V10'][i]*=y
+        r=np.maximum.accumulate(np.asarray(g['rain'][:n],np.float32),0);r=(r-r[0])*(1 if P is None else P);rr.append(rr[-1][-1]+r[pick])
+        if day_==2:
+            jump={v:round(float(np.sqrt(np.mean((x_new[v][0]-ff[v][0][-1])[20:-20,20:-20]**2))),2) for v in('T2','U10','SLP')};usual={v:round(float(np.sqrt(np.mean((x_new[v][1]-x_new[v][0])[20:-20,20:-20]**2))),2) for v in jump};say('change over the seam hour',jump,'the hour after',usual)
+        for k in KT:ff[k].append(x_new[k])
+        rt=(Z['rain'][min(HR-24,len(Z['rain'])-1)] if day_==2 else rt)+np.asarray(g['rain'][n-1],float)-np.asarray(g['rain'][0],float);HH+=[H[p] for p in pick];last=H[-1];g=x_new=None
+        f_={k:np.concatenate(v) for k,v in ff.items()};f_.update(rain=np.concatenate(rr),hours=np.array(HH)-24,z=us.fixed()['z']);k=export(f_,us,us.L,T+24,made,W+'out/rapid2_%s.json'%A);say('day %d ready after %.0f s, %.0f s in all, maps to +%d h %d KB, rain since hour 24 %.2f mm'%(day_,time.time()-t1,time.time()-t0,last,k//1024,(f_['rain'][-1]-f_['rain'][0]).mean()));f_=None
+        if last<end:break
+    if os.path.exists(W+'gn.raw'):os.remove(W+'gn.raw')
+    say('READY TO SAVE 48 h, %.0f s'%(time.time()-t0),iso(T),'to +%d h'%last)
 def atpoints(us,ff,f,m,x,y,L_,mem,T,first=0): # the forecast at the stations m for the hours L_; ff: fields after the start, f: the run as it came out (its first hour is hour "first")
     from scipy.ndimage import map_coordinates
     pt=lambda a:map_coordinates(np.asarray(a,float),[y,x],order=1);z=pt(f['z']);h=m[:,2];td=lambda t,rh:(lambda q:243.5*q/(17.67-q))(np.log(np.clip(rh,2,100)/100)+17.67*t/(t+243.5));k0=list(f['hours']).index(0) if first==0 and 0 in list(f['hours']) else 0;o={k:[] for k in 'T D Ts T8 P R Sn S U V cl pb lw cT cD cS'.split()}
@@ -598,7 +671,7 @@ def atpoints(us,ff,f,m,x,y,L_,mem,T,first=0): # the forecast at the stations m f
         g=lambda k,q=1:pt(f[k][k0+i])*q if k in f and f[k] is not None else np.full(len(m),np.nan)
         for k,v in dict(T=us.on_peaks(t,C,f['z'],z,y,x,h),D=pt(td(ff['T2'][i],ff['RH2'][i]))+(z-h)*.0065*.3,Ts=g('Tskin'),T8=pt(ff['T850'][i]),P=pt(ff['SLP'][i]),R=pt(ff['rain'][i]),Sn=g('snow'),S=us.on_peaks(w,C,f['z'],z,y,x,h,True),U=pt(ff['U10'][i]),V=pt(ff['V10'][i]),cl=g('cloud'),pb=g('pbl'),lw=g('lwdown'),cT=c[0],cD=c[1],cS=c[2]).items():o[k].append(v)
     return {**{k:np.array(v) for k,v in o.items()},'z':z,'swe':pt(f['swe'][k0]) if 'swe' in f and f['swe'] is not None else np.full(len(m),0.)}
-HKEEP,HKEEP2=12,3 # hourly runs and 48-hour runs that the page can still open
+HKEEP,HKEEP2=12,2 # hourly runs and 5-day runs that the page can still open; GitHub keeps three days of both
 def writes(fn,q=''): # q='2': the way to 48 hours. fn: saved answer of db_list on the page's collection "us". Prints the files arguments for db_write_files: the pieces first, the record that names them last
     A=os.environ['AREA'];U={}
     if fn!='none' and os.path.exists(fn):
@@ -613,7 +686,7 @@ def writes(fn,q=''): # q='2': the way to 48 hours. fn: saved answer of db_list o
     for i in range(0,len(X),4):print('CALL',i//4+1,json.dumps(X[i:i+4]))
     try:x=json.load(open(W+'out/rmem_%s.json'%A))['rain'];hr=x['rv'] if x.get('rh') and not q else None # the rain scores of Rapid and HRRR, for the page
     except Exception:hr=None
-    H=[h for h in old.get('hist') or [] if h.get('id') and h['id']!=rid];again=[h for h in H if h['t0']==D['t0']];H=[{'id':rid,'t0':D['t0'],'made':D['made'],'parts':len(P)}]+[h for h in H if h['t0']!=D['t0']];H.sort(key=lambda h:h['t0'],reverse=True);K=HKEEP2 if q else HKEEP
+    H=[h for h in old.get('hist') or [] if h.get('id') and h['id']!=rid];again=[h for h in H if h['t0']==D['t0']];H=[{'id':rid,'t0':D['t0'],'made':D['made'],'parts':len(P),**({'to':24+int(D['n'])} if q else {})}]+[h for h in H if h['t0']!=D['t0']];H.sort(key=lambda h:h['t0'],reverse=True);K=HKEEP2 if q else HKEEP
     json.dump({'area':A,'t0':D['t0'],'made':D['made'],'done':dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'parts':len(P),'id':rid,'hist':H[:K],**({'hr':hr} if hr else {})},open(W+'out/rmeta%s_%s.json'%(q,A),'w'));print('LAST CALL',json.dumps([o('rmeta%s_%s'%(q,A),'rmeta%s_%s.json'%(q,A))]))
     known={h['id'] for h in H}
     for id_,n in [(h['id'],h['parts']) for h in H[K:]+again]+[(a_,n_) for a_,n_ in tried if a_ not in known]:print('THEN',json.dumps([{'op':'delete','path':'arch/%s_%d'%(id_,i),'ifVersion':1} for i in range(n)]))

@@ -1,5 +1,5 @@
 """Two weeks out. Three parts, each its own process because each uses another grid:
-OCRES=170 long.py main  -> goes on from day 5 of the 16-mile world run (handover.py) with 32-mile cells to day 15; from its own 32-mile five days if the world run does not come
+OCRES=170 long.py main  -> goes on from day 7 of the 16-mile world run (handover.py) with 32-mile cells to day 15; from its own 32-mile five days if the world run does not come
 OCRES=85  long.py ens   -> a group of forecasts on 90-mile cells from slightly different starts and with slightly different physics
 long.py pack            -> out/long*.json: for every day the likely range of high and low, the chance of rain or snow, and maps of the main run
 step.py leaves the starts in long_in/ (start.npz, day5.npz, near.npz)."""
@@ -56,7 +56,7 @@ def pack():
     import cv2
     from scipy.ndimage import gaussian_filter
     near,mn=np.load(D+'near.npz'),np.load(D+'main.npz');E=[np.load(D+'ens%d.npz'%i) for i in range(NM) if os.path.exists(D+'ens%d.npz'%i)];assert len(E)>=5,('only %d versions'%len(E));b0,made=float(near['b0']),str(near['made'])
-    h=np.r_[near['h'],mn['h']].astype(int);T=np.r_[near['T'],mn['T']];R=np.r_[near['R'],near['R'][-1]+mn['R']];P=np.r_[near['P'],mn['P']];eh=E[0]['h'].astype(int);k=np.searchsorted(h,eh);assert (h[np.minimum(k,len(h)-1)]==eh).all();T,R,P=T[k],R[k]-R[k[0]],P[k];h=eh
+    h=np.r_[near['h'],mn['h']].astype(int);T=np.r_[near['T'],mn['T']];R=np.r_[near['R'],near['R'][-1]+mn['R']];P=np.r_[near['P'],mn['P']];U=np.r_[near['U'],mn['U']];eh=E[0]['h'].astype(int);k=np.searchsorted(h,eh);assert (h[np.minimum(k,len(h)-1)]==eh).all();T,R,P,U=T[k],R[k]-R[k[0]],P[k],U[k];h=eh
     X=np.stack([e['T'] for e in E]);Y=np.stack([e['R']-e['R'][0] for e in E])
     # the group is shifted so that its middle follows the finer main run at first, and mostly its own way in the second week
     lam=np.interp(h,[0,120,264,360],[1,1,.3,.3]);wrap=lambda a,s:gaussian_filter(a,(0,s,s),mode=('nearest','nearest','wrap'));dif=wrap(T-X.mean(0),2.5);day=8
@@ -81,7 +81,7 @@ def pack():
     dr=(lambda v,q:np.asarray(DR[0](v,q/24.))) if DR else (lambda v,q:0.) # what the full runs of the last month taught: habits of the model far out
     MP={'h':[],'T':[],'P':[],'R':[],'U':[]} # a map every 3 hours from the hour where the detailed forecast ends (108), so that no time is missing in between. Saved apart: the pages read them only when someone looks
     for i,q in enumerate(h):
-        if q>=108:MP['h'].append(int(q));MP['U'].append(J(lin((mn['U'][(q-111)//3] if q>108 else mn['U0'])+dr('U',q),-50,38),56));MP['T'].append(J(lin(T[i]+dr('T',q),-60,48),68));MP['P'].append(J(lin(P[i]+dr('P',q),935,1065),82));MP['R'].append(rain(i,1,62))
+        if q>=108:MP['h'].append(int(q));MP['U'].append(J(lin(U[i]+dr('U',q),-50,38),56));MP['T'].append(J(lin(T[i]+dr('T',q),-60,48),68));MP['P'].append(J(lin(P[i]+dr('P',q),935,1065),82));MP['R'].append(rain(i,1,62))
     O['maps']={'h':MP['h']};MP['run']=O['run']
     if DR:MP['fix']=DR[1]
     # a softer copy to look back at: with the maps, without the bands
@@ -111,8 +111,14 @@ if __name__=='__main__':
         def end(p):r=p.wait();q=open(D+'log_%s.txt'%p.x).read().strip();print(q[-900:]);r and say('NOTE two weeks,',p.x,'failed');return r==0
         def stop(p):
             subprocess.run(['pkill','-P',str(p.pid)]);p.kill();p.wait()
-        ok5=part('ens','85');say('group done')
-        z=np.load(D+'near.npz');b0,made=float(z['b0']),str(z['made']);t0=dt.datetime.strptime(made,'%Y-%m-%dT%H:%M:%SZ');late=float(os.environ.get('WAITMAX',112))*60;old=lambda:(dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)-t0).total_seconds();import handover
+        q_=D+'ens.done' # on the US machine the versions have run beside the rest since the start
+        if os.path.exists(W+'ens.log'):
+            while not os.path.exists(q_) and subprocess.run(['pgrep','-f','long.py versions'],capture_output=True).returncode==0:time.sleep(5)
+            print(open(W+'ens.log').read()[-600:]);ok5=os.path.exists(q_) and len(glob.glob(D+'ens*.npz'))>=5
+            if not ok5:ok5=part('ens','85')
+        else:ok5=part('ens','85')
+        say('group done')
+        z=np.load(D+'near.npz');b0,made=float(z['b0']),str(z['made']);t0=dt.datetime.strptime(made,'%Y-%m-%dT%H:%M:%SZ');late=float(os.environ.get('WAITMAX',165))*60;old=lambda:(dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)-t0).total_seconds();import handover
         p=part('main','255',wait=False);own=None;got=False # its own five days go on meanwhile, in case the world run does not come
         while not os.environ.get('NOWORLD'):
             try:got=handover.take(b0,made,D,W+'day5.json')
@@ -121,18 +127,19 @@ if __name__=='__main__':
             if got or old()>late:break
             time.sleep(20)
         if got:
-            say('day 5 of the world run is here');stop(p)
+            say('day %d of the world run is here'%round(int(np.load(D+'day5_w.npz')['h'])/24));stop(p)
             for f in glob.glob(W+'*_lm.bin')+glob.glob(W+'lm_*.bin'):os.remove(f)
             for n in('near','day5'):os.replace(D+n+'.npz',D+n+'_own.npz');os.replace(D+n+'_w.npz',D+n+'.npz')
             ok=part('main','255')
             if not ok:
                 say('once more, from its own five days')
                 for n in('near','day5'):os.replace(D+n+'_own.npz',D+n+'.npz')
-        else:say('NOTE no day 5 from the world run, the two weeks go on from their own');ok=end(p)
+        else:say('NOTE no day 7 from the world run, the two weeks go on from their own');ok=end(p)
         if not ok:e['NOWHY']='1';ok=part('main','255')
         say('main run done')
         if not(ok5 and ok and part('pack','85')):sys.exit(1)
         say('all done')
         import shutil;shutil.rmtree(D,ignore_errors=True)
+    elif a=='versions':ens();open(D+'ens.done','w').write('1')
     elif a=='member':member(int(sys.argv[2]))
     else:{'main':main,'ens':ens,'pack':pack}[a]()

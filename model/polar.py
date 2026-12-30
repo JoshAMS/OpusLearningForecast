@@ -5,7 +5,7 @@ W=os.path.dirname(os.path.abspath(__file__))+'/';H0=dt.datetime(1970,1,1)
 def lib():
     if not hasattr(lib,'x'):
         import subprocess
-        if not os.path.exists(W+'ev.so') or os.path.getmtime(W+'ev.so')<os.path.getmtime(W+'ev.c'):subprocess.run(['gcc','-O3','-shared','-fPIC',W+'ev.c','-o',W+'ev.so','-lm'],check=True)
+        if not os.path.exists(W+'ev.so') or os.path.getmtime(W+'ev.so')<os.path.getmtime(W+'ev.c'):subprocess.run(['gcc','-O3','-fsigned-char','-shared','-fPIC',W+'ev.c','-o',W+'ev.so','-lm'],check=True)
         lib.x=ctypes.CDLL(W+'ev.so');lib.x.ev.restype=ctypes.c_long
     return lib.x
 def stream(b,types,slots,cap):
