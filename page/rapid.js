@@ -31,7 +31,8 @@ O.first=f=>{const a=O.rapidOn;O.rapidOn=false;FD=true;try{return f()}finally{FD=
 O.rapidHas=(la,lo)=>!!O.rapid&&read('T',O.rapid.h0,O.pts([[la,lo]])).w[0]>.5;
 // where the pieces of a run lie. Each run has a name of its own (id); the list "hist" in the record of each strip names those of the last hours
 const ID=/^R[wme]2?_\d{9,11}$/,okM=m=>/^[wme]$/.test(m.area)&&(ID.test(m.id)||/^[ab]$/.test(m.slot))&&m.parts>0&&m.parts<20,piece=(m,q,i)=>ID.test(m.id)?`arch/${m.id}_${i}`:`us/r${q}_${m.area}_${m.slot}${i}`,
- read1=async(db,m,q='')=>{const P=await Promise.all(Array.from({length:m.parts},(_,i)=>db.doc(piece(m,q,i)).get()));return P.some(p=>!p.exists||p.data().made!==m.made)?null:JSON.parse(P.map(p=>p.data().s).join(''))};
+ got=async(db,p)=>{for(let k=0;;k++)try{return await db.doc(p).get()}catch(e){if(k>3)throw e;await new Promise(f=>setTimeout(f,700*2**k+Math.random()*500))}},// a piece that does not come at once is asked for again
+ read1=async(db,m,q='')=>{const P=await Promise.all(Array.from({length:m.parts},(_,i)=>got(db,piece(m,q,i))));return P.some(p=>!p.exists||p.data().made!==m.made)?null:JSON.parse(P.map(p=>p.data().s).join(''))};
 let HL=[],HL2=[];const lists=(M,back)=>{const B=new Map();for(const m of M)for(const h of Array.isArray(m.hist)?m.hist:[])if(ID.test(h.id)&&h.parts>0&&h.parts<20&&isFinite(Date.parse(h.t0))){const t=Date.parse(h.t0)-back*H36;if(!B.has(t))B.set(t,{t,P:{}});B.get(t).P[m.area]={...h,area:m.area}}return[...B.values()].filter(x=>x.P.w&&x.P.m&&x.P.e).sort((a,b)=>b.t-a.t)};
 // the older runs that are still there: every hour of the last twelve, and which of them went on to 48 hours
 O.rapidRuns=()=>O.rapid?HL.filter(r=>r.t<O.rapid.t-6e5).map(r=>({t:r.t,two:HL2.some(x=>x.t===r.t)})):[];
@@ -39,12 +40,12 @@ const kept=new Map();O.openRapid=async(db,t)=>{if(kept.has(t))return kept.get(t)
 // inside f the older run r stands in for the newest one. Outside the lower 48 there is no map of that hour: O.rapidOnly says so
 O.rapidOnly=false;O.rapidView=(f,r)=>{const K=[O.rapid,O.rapid2,O.rapidOn,O.live,O.rapidOnly];O.rapid=r.R;O.rapid2=r.R2;O.rapidOn=true;O.live=null;O.rapidOnly=true;try{return f()}finally{[O.rapid,O.rapid2,O.rapidOn,O.live,O.rapidOnly]=K}};
 O.rapidShare=(h,g)=>{const w=new Float32Array(g.n);for(const[D]of parts(h)){const r=read('T',clamp(h,D.h0,D.h1),g,D);for(let i=0;i<g.n;i++)w[i]=Math.max(w[i],r.w[i])}return w};
-O.rainScore=null;const seen={};O.freshRapid=async db=>{let M=(await Promise.all(['w','m','e'].map(a=>db.doc('us/rmeta_'+a).get()))).filter(d=>d.exists).map(d=>d.data()).filter(m=>okM(m)&&Date.now()-Date.parse(m.t0)<20*H36);{const H=M.map(m=>m.hr).filter(h=>Array.isArray(h)&&h.length===5);if(H.length)O.rainScore=[1,3,6,9,12].map((l,j)=>{const s=i=>[0,1,2,3].map(k=>H.reduce((a,h)=>a+(+h[j]?.[i]?.[k]||0),0)),r=s(0),h=s(1);return r[3]>0&&r[2]>0&&h[2]>0?{l,n:r[3],r:1-r[1]/r[2],h:1-h[1]/h[2]}:null}).filter(Boolean)}
+O.rainScore=null;const seen={};O.freshRapid=async db=>{let M=(await Promise.all(['w','m','e'].map(a=>got(db,'us/rmeta_'+a)))).filter(d=>d.exists).map(d=>d.data()).filter(m=>okM(m)&&Date.now()-Date.parse(m.t0)<20*H36);{const H=M.map(m=>m.hr).filter(h=>Array.isArray(h)&&h.length===5);if(H.length)O.rainScore=[1,3,6,9,12].map((l,j)=>{const s=i=>[0,1,2,3].map(k=>H.reduce((a,h)=>a+(+h[j]?.[i]?.[k]||0),0)),r=s(0),h=s(1);return r[3]>0&&r[2]>0&&h[2]>0?{l,n:r[3],r:1-r[1]/r[2],h:1-h[1]/h[2]}:null}).filter(Boolean)}
   // the three strips of one and the same hour: while a new run is still coming in, the one before stays
-  {const N=lists(M,0);if(N.length){HL=N;M='wme'.split('').map(a=>N[0].P[a])}}
-  if(!M.length||M.every(m=>seen[m.area]?.made===m.made))return false;
-  const D=await Promise.all(M.map(async m=>{if(seen[m.area]?.made===m.made)return seen[m.area].D;const D=await read1(db,m);if(!D)return null;seen[m.area]={made:m.made,D};return D})),L=D.filter(Boolean);if(!L.length)return false;await O.setRapid(L);return true};
+  const N=lists(M,0);if(N.length)HL=N;const T=N.length?N.slice(0,3).map(x=>'wme'.split('').map(a=>x.P[a])):M.length?[M]:[];
+  for(const M of T){if(M.every(m=>seen[m.area]?.made===m.made))return false;const L=await Promise.all(M.map(m=>read1(db,m)));if(L.some(x=>!x)){console.warn('a piece of this Rapid run is missing, the run before is taken',M[0].t0);continue}await O.setRapid(L);for(const m of M)seen[m.area]={made:m.made};return true}
+  if(T.length)throw Error('no complete Rapid run');return false};
 // the second day: all three strips of the same hour, or none
-let got2=0;O.freshRapid2=async db=>{const M=(await Promise.all(['w','m','e'].map(a=>db.doc('us/rmeta2_'+a).get()))).filter(d=>d.exists).map(d=>d.data()).filter(m=>okM(m)&&Date.now()-Date.parse(m.t0)<20*H36);if(M.length<3||M.some(m=>m.t0!==M[0].t0)||got2===M[0].t0)return false;
+let got2=0;O.freshRapid2=async db=>{const M=(await Promise.all(['w','m','e'].map(a=>got(db,'us/rmeta2_'+a)))).filter(d=>d.exists).map(d=>d.data()).filter(m=>okM(m)&&Date.now()-Date.parse(m.t0)<20*H36);if(M.length<3||M.some(m=>m.t0!==M[0].t0)||got2===M[0].t0)return false;
   const D=await Promise.all(M.map(m=>read1(db,m,'2')));if(D.some(x=>!x))return false;const R=await O.mkRapid(D,30);if(!R)return false;O.rapid2=R;HL2=lists(M,24);got2=M[0].t0;O.rev=(O.rev||0)+1;return true};
 }
