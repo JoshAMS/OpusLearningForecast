@@ -46,6 +46,8 @@ O.rainScore=null;const seen={};O.freshRapid=async db=>{let M=(await Promise.all(
   for(const M of T){if(M.every(m=>seen[m.area]?.made===m.made))return false;const L=await Promise.all(M.map(m=>read1(db,m)));if(L.some(x=>!x)){console.warn('a piece of this Rapid run is missing, the run before is taken',M[0].t0);continue}await O.setRapid(L);for(const m of M)seen[m.area]={made:m.made};return true}
   if(T.length)throw Error('no complete Rapid run');return false};
 // the second day: all three strips of the same hour, or none
-let got2=0;O.freshRapid2=async db=>{const M=(await Promise.all(['w','m','e'].map(a=>got(db,'us/rmeta2_'+a)))).filter(d=>d.exists).map(d=>d.data()).filter(m=>okM(m)&&Date.now()-Date.parse(m.t0)<20*H36);if(M.length<3||M.some(m=>m.t0!==M[0].t0)||got2===M[0].t0)return false;
-  const D=await Promise.all(M.map(m=>read1(db,m,'2')));if(D.some(x=>!x))return false;const R=await O.mkRapid(D,30);if(!R)return false;O.rapid2=R;HL2=lists(M,24);got2=M[0].t0;O.rev=(O.rev||0)+1;return true};
+let got2=0;O.freshRapid2=async db=>{const M=(await Promise.all(['w','m','e'].map(a=>got(db,'us/rmeta2_'+a)))).filter(d=>d.exists).map(d=>d.data()).filter(m=>okM(m)&&Date.now()-Date.parse(m.t0)<20*H36);// while a new one is still coming in strip by strip, the older ones stay on the list, and the newest complete one is used
+  const N=lists(M,24);if(!N.length)return false;const nl=N.map(x=>x.t).join()!==HL2.map(x=>x.t).join();HL2=N;
+  for(const x of N.slice(0,2)){if(got2===x.t)return nl;const D=await Promise.all('wme'.split('').map(a=>read1(db,x.P[a],'2')));if(D.some(d=>!d))continue;const R=await O.mkRapid(D,30);if(!R)continue;O.rapid2=R;got2=x.t;O.rev=(O.rev||0)+1;return true}
+  return nl};
 }
