@@ -63,6 +63,11 @@ def surface(t0,cache=None): # sea and lake temperature, ice and snow cover: dail
             b='https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.%s/%02d/atmos/gfs.t%02dz.pgrb2.0p25.f000'%(t.strftime('%Y%m%d'),t.hour,t.hour);rd=lambda u,r=None:urllib.request.urlopen(urllib.request.Request(u,headers={'Range':'bytes='+r} if r else {}),timeout=60).read();I=[l.split(':') for l in rd(b+'.idx').decode().split('\n') if l];o={}
             for k,n in(('ts','TMP'),('ice','ICEC'),('swe','WEASD'),('land','LAND')):
                 i=next(i for i,q in enumerate(I) if q[3]==n and q[4]=='surface');h=E.codes_new_from_message(rd(b,'%s-%d'%(I[i][1],int(I[i+1][1])-1)));a=E.codes_get_values(h).reshape(721,1440).astype(np.float32);E.codes_release(h);o[k]=np.where(np.abs(a)>1e6,0,a)[(0 if BOXC else 60):(721 if BOXC else 400)] # 75 to -10 north
+            try: # how wet the ground is: share of the room between dry and full, the upper 4 inches count most
+                w=[]
+                for lv in('0-0.1 m below ground','0.1-0.4 m below ground'):i=next(i for i,q in enumerate(I) if q[3]=='SOILW' and q[4]==lv);h=E.codes_new_from_message(rd(b,'%s-%d'%(I[i][1],int(I[i+1][1])-1)));a=E.codes_get_values(h).reshape(721,1440).astype(np.float32);E.codes_release(h);w.append(np.where((np.abs(a)>1)|(a<=0),np.nan,a)[(0 if BOXC else 60):(721 if BOXC else 400)])
+                o['sw']=np.clip((.6*w[0]+.4*w[1]-.04)/.38,.03,1)
+            except Exception:pass
             if c:os.makedirs(cache,exist_ok=True);np.savez_compressed(c,**o)
             return o
         except Exception as e:err=e
@@ -71,7 +76,9 @@ def _onto(s): # quarter-degree surface fields -> regional grid; water temperatur
     ij=[((90 if BOXC else 75)-LA)*4,(LO%360)*4];wat=(s['land']<.5)*1.;t=np.where(wat>0,s['ts'],0.)
     for k in(1.2,3,9,40):
         a,b=gaussian_filter(t*wat,k,mode='nearest'),gaussian_filter(wat,k,mode='nearest');n=wat<.5;f=np.where(b>.02,a/np.maximum(b,1e-6),0);m=n&(b>.02);t=np.where(m,f,t);wat=np.where(m,1.,wat)
-    q=lambda a:map_coordinates(a.astype(float),ij,order=1);return {'sst':np.maximum(q(t),271.35),'ice':q(s['ice']),'swe':q(np.where((s['land']<.5)|(s['swe']>5000),0,s['swe']))} # over water the file holds 9999 for no snow value
+    q=lambda a:map_coordinates(a.astype(float),ij,order=1);x={}
+    if 'sw' in s:ok=np.isfinite(s['sw'])*(s['land']>.5);b=gaussian_filter(ok.astype(float),1.2);v=gaussian_filter(np.where(ok>0,np.nan_to_num(s['sw']),0.),1.2)/np.maximum(b,1e-3);x={'sw':np.clip(q(np.where(b>.02,v,.5)),.03,1)}
+    return {**x,'sst':np.maximum(q(t),271.35),'ice':q(s['ice']),'swe':q(np.where((s['land']<.5)|(s['swe']>5000),0,s['swe']))} # over water the file holds 9999 for no snow value
 def _table(v,h): # one table of reports -> rows for us.c: hour, x, y, height, T, Td, u, v (along the grid), ground pressure, sea-level pressure
     v=np.asarray(v,float)
     if v.shape[1]==8: # the kit's own table (int16): lat, lon, pressure, temperature, dew point, height, kind, minutes. No wind. Only its ships and buoys are used: land comes from metar.py
@@ -146,6 +153,7 @@ def run(states,t0,surface_reports,hours=48,balloons=None,warm=6,sfc=None,cache=N
                 except Exception as e:log('NOTE radar pictures not used: '+repr(e)[:160])
             if q is not None and not done:tl=rr.after(t0,dt.datetime.strptime(os.environ['NOW'],'%Y-%m-%dT%H:%M:%SZ') if os.environ.get('NOW') else dt.datetime.now(dt.timezone.utc).replace(tzinfo=None),(LA,LO),(NY,NX),(cache or '/tmp')+'/st4',log) if hours>0 and not os.environ.get('NOTAIL') and not os.environ.get('NOWLIVE') else None;rr.file(q,tag+'.rad',tl);env['RADAR']=tag+'.rad';env['RADTAIL']=str(tl[0] if tl else 0)
         except Exception as e:log('NOTE radar rain not used: '+repr(e)[:160])
+    if 'sw' in s:np.asarray(s['sw']).astype('<f4').tofile(tag+'.soil');env['SOILW']=tag+'.soil'
     if fill:env['FILL']='1'
     out=None
     for step in(dt_,dt_*.6): # a run that breaks off is tried once more with shorter steps
@@ -156,7 +164,7 @@ def run(states,t0,surface_reports,hours=48,balloons=None,warm=6,sfc=None,cache=N
         if out is None or n>len(out):out=a
         if r.returncode==0:break
         if r.returncode in(1,2,4):raise RuntimeError('regional model: code %d %s'%(r.returncode,r.stderr[-300:]))
-    [os.remove(tag+e) for e in('.rad','.cur') if os.path.exists(tag+e)]
+    [os.remove(tag+e) for e in('.rad','.cur','.soil') if os.path.exists(tag+e)]
     cs=int(env.get('COLS',2))
     if fill:
         if r.returncode:raise RuntimeError('columns of the global maps: code %d'%r.returncode)
