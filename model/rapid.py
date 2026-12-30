@@ -302,7 +302,11 @@ def take(part,want,D=None,wait=0,log=print,every=45): # what the strips have han
         if time.time()-t0+every>wait:log('NOTE of Rapid of %s, part %d, only these strips are there: %s'%(iso(want),part,' '.join(ok) or 'none'));return False
         time.sleep(every)
 def before(now): # the hour of the Rapid run just before the long run that starts now
-    t=now-dt.timedelta(minutes=30);return int(((t.replace(minute=0,second=0,microsecond=0)-H0).total_seconds())//3600)
+    from zoneinfo import ZoneInfo
+    t=(now-dt.timedelta(minutes=30)).replace(minute=0,second=0,microsecond=0)
+    for k in range(4): # a long run started late still uses the last run that goes to day 5 (every 4 hours, New York time)
+        if (t-dt.timedelta(hours=k)).replace(tzinfo=dt.timezone.utc).astimezone(ZoneInfo('America/New_York')).hour%4==0:t-=dt.timedelta(hours=k);break
+    return int((t-H0).total_seconds()//3600)
 def day_pictures(us,D=None,kind='day'): # the columns of Rapid's first day, every 3 hours -> {hour since 1970: as now_picture gives it}, to guide the world run
     from scipy.ndimage import map_coordinates
     F=files(kind,D)

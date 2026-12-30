@@ -84,7 +84,12 @@ def main():
             import ocean
             if ocean.fetch(CD+'/sea',W,log=say):os.environ['CURD']=W
         except Exception as e:warn.append('ocean currents not used: '+repr(e)[:120])
-    try:import polar;SND=polar.fetch(t,TH+1.6,CD+'/snd',say);SB=dict(old.get('sbias') or {})
+    def apart(mod): # reads the satellite files in a program of its own: if that one crashes, the run goes on without them
+        import subprocess as sp_;f=W+'apart_%s.pk'%mod;p=sp_.run([sys.executable,'-W','ignore','-c','import sys;sys.path.insert(0,sys.argv[1]);import pickle,%s as m;pickle.dump(m.fetch(float(sys.argv[2]),float(sys.argv[3]),sys.argv[4]),open(sys.argv[5],"wb"),4)'%mod,W,repr(float(t)),repr(float(TH+1.6)),CD+'/snd',f],capture_output=True,text=True,timeout=900)
+        for l in p.stdout.splitlines():say(l)
+        if p.returncode:raise RuntimeError('its reader stopped with code %d %s'%(p.returncode,p.stderr[-80:]))
+        import pickle;r=pickle.load(open(f,'rb'));os.remove(f);return r
+    try:SND=None if os.environ.get('SAFE') else apart('polar');SB=dict(old.get('sbias') or {})
     except Exception as e:SND,SB=None,dict(old.get('sbias') or {});warn.append('satellite soundings not read: '+repr(e)[:120])
     for k,u in old.get('sat',{}).items():
         a=cv2.imdecode(np.frombuffer(base64.b64decode(u),np.uint8),0);kd,p,d,n=k.split('_');da.SAT[(kd,int(p),int(d),n)]=np.where(a>0,200+(a-1.)/254*140,np.nan).astype(np.float32)
@@ -98,8 +103,8 @@ def main():
             if q.get('d') and q.get('w')==300 and q.get('box')==[-128,22,-68,52]:rad.append((hf(dt.datetime.strptime(q['t'][:19],'%Y-%m-%dT%H:%M:%S')),q['d']))
     say('reports read',got,'| surface tables',{iso(h)[8:13]:len(v) for h,v in sorted(tab.items()) if h>TH-15 and h<=TH},'| balloons',{iso(h)[8:13]:len(v) for h,v in sorted(bal.items()) if h>TH-15 and h<=TH},'| radar pictures',len(rad),'| %.0f s'%(time.time()-t0))
     HUM=None
-    if not os.environ.get('NOHUM'):
-        try:import moist;HUM=moist.fetch(t,TH+1.6,CD+'/snd',say)
+    if not os.environ.get('NOHUM') and not os.environ.get('SAFE'):
+        try:HUM=apart('moist')
         except Exception as e:warn.append('moisture satellites not read: '+repr(e)[:120])
     if os.environ.get('NOSND'):SND=None
     EH=lambda h:hf(day(h))-hf(day(h).replace(month=1,day=1,hour=0,minute=0))

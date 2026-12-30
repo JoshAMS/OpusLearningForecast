@@ -26,7 +26,7 @@ static void walkc(St*s,const Op*P,int a,int z,int ns,float*R){
 long decode(const u8*b,i64 L,const Op*P,const int*start,const int*stop,float*out,long cap){
   St s={0};float*R=malloc(65536*NS*4); /* own memory: several files are read at once */s.out=out;s.cap=cap;i64 i=0;
   while(i+8<L){if(memcmp(b+i,"BUFR",4)){i++;continue;}
-    i64 n=b[i+4]<<16|b[i+5]<<8|b[i+6];if(n<30||i+n>L)break;const u8*m=b+i;int t=m[16]==5?m[17]:m[16];/* satellite wind files: all of type 5, told apart by the subtype */i64 p=8+(m[8]<<16|m[9]<<8|m[10]);if(m[15]&128)p+=m[p]<<16|m[p+1]<<8|m[p+2];
+    i64 n=b[i+4]<<16|b[i+5]<<8|b[i+6];if(n<30||i+n>L)break;if(memcmp(b+i+n-4,"7777",4)){i+=4;continue;}/* a damaged message */const u8*m=b+i;int t=m[16]==5?m[17]:m[16];/* satellite wind files: all of type 5, told apart by the subtype */i64 p=8+(m[8]<<16|m[9]<<8|m[10]);if(m[15]&128)p+=m[p]<<16|m[p+1]<<8|m[p+2];
     int ns=m[p+4]<<8|m[p+5],l3=m[p]<<16|m[p+1]<<8|m[p+2];p+=l3+4;
     int cp=m[p-l3-4+6]&64;
     if(stop[t]>0&&cp){s.b=m;s.p=p*8;s.e=n*8;s.seen=0;for(int k=0;k<ns*NS;k++)R[k]=NAN;walkc(&s,P,start[t],stop[t],ns,R);for(int k=0;k<ns;k++){memcpy(s.r,R+k*NS,sizeof(s.r));emit(&s,t);}}
