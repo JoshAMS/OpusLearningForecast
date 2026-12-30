@@ -1,5 +1,5 @@
 /* OLF-Rapid: the lower 48 at 3 miles for the next 24 hours, made anew every hour in three strips that fade into each other.
-   Every fourth hour, just before a long run, the run goes on to 48 hours: its second day is O.rapid2, hours 24 to 48 on the same grid.
+   Every fourth hour, just before a long run, the run goes on to 48 hours: its second day is O.rapid2, hours 24 to 48 on the same grid. It is used with that run only.
    O.freshRapid(db) reads it, O.rapidOn switches it on: then "o" (OLF) means Rapid wherever and as long as Rapid has a map. */
 {
 const O=window.OD,{clamp}=O,H36=36e5,LN=Math.log(3000)/255;O.rapid=O.rapid2=null;O.rapidOn=false;
@@ -14,8 +14,9 @@ O.setRapid=async L=>{const R=await O.mkRapid(L);if(!R)return;O.rapid=R;O.rev=(O.
 const read=(v,h,g,D=O.rapid)=>{const a=new Float32Array(g.n),w=new Float32Array(g.n);for(const s of D.S){const q=h-(s.t-O.start)/H36;if(q<-.01||q>s.n+.01)continue;const F=s[v];let y=v==='R'?clamp(q+.5,1,F.length-1):q/STEP[v],k=Math.min(Math.floor(y),F.length-1),m=Math.min(k+1,F.length-1),f=y-k;if(!F[k])k=m;if(!F[m])m=k;if(!F[k])continue;
   for(let i=0;i<g.n;i++){const la=g.la[i],lo=g.lo[i];if(la<=s.y0||la>=s.y1||lo<=s.x0||lo>=s.x1)continue;const X=(lo-s.x0)/(s.x1-s.x0),Y=(s.y1-la)/(s.y1-s.y0),e=lv(s.A,X,Y)/255;if(e<.004)continue;let t=lv(F[k],X,Y);if(m!==k&&f>.001)t=t*(1-f)+lv(F[m],X,Y)*f;a[i]+=e*(v==='R'?(t<5?0:.036*Math.exp(LN*t)):t*SC[v][0]+SC[v][1]);w[i]+=e}}
   for(let i=0;i<g.n;i++)if(w[i]>0){a[i]/=w[i];w[i]=Math.min(1,w[i])}return{a,w}};
-const two=()=>O.rapid2&&!O.srcId&&O.rapid&&O.rapid2.h1>O.rapid.h1&&O.rapid2.h0<=O.rapid.h1+.01?O.rapid2:null;O.rapidEnd=()=>two()?.h1??O.rapid?.h1;
-// the newest first day, and over its last 3 hours a change to the second day of the run that went on to 48 hours. Gives [run, share]
+// a run is shown alone: hours 24 to 48 only if they belong to the very run that is open, never those of an older one
+const two=()=>O.rapid2&&!O.srcId&&O.rapid&&Math.abs(O.rapid2.t-O.rapid.t-864e5)<6e5&&O.rapid2.h1>O.rapid.h1?O.rapid2:null;O.rapidEnd=()=>two()?.h1??O.rapid?.h1;
+// the first day of the run, and its second day if it went on to 48 hours. Gives [part, share]
 const parts=h=>{const D=O.rapid,E=two(),o=[];if(E&&h>=E.h0-.01&&h<=E.h1+.01)o.push([E,1]);if(h>=D.h0-.01&&h<=D.h1+.01)o.push([D,o.length?clamp((D.h1-h)/3,0,1):1]);return o};
 const use=h=>O.rapidOn&&O.rapid&&!O.srcId&&h>=O.rapid.h0-.01&&h<=O.rapidEnd()+.01,mix=(b,v,h,g)=>{for(const[D,k]of parts(h)){if(k<=0)continue;const r=read(v,h,g,D);for(let i=0;i<g.n;i++)if(r.w[i]>0){const q=r.w[i]*k;b[i]=b[i]*(1-q)+r.a[i]*q}}return b};
 const get=O.get;O.get=(who,v,h,g)=>{const a=get(who,v,h,g);return who==='o'&&use(h)&&'TRPU'.includes(v)?mix(a,v,h,g):a};
@@ -38,9 +39,11 @@ const kept=new Map();O.openRapid=async(db,t)=>{if(kept.has(t))return kept.get(t)
 // inside f the older run r stands in for the newest one. Outside the lower 48 there is no map of that hour: O.rapidOnly says so
 O.rapidOnly=false;O.rapidView=(f,r)=>{const K=[O.rapid,O.rapid2,O.rapidOn,O.live,O.rapidOnly];O.rapid=r.R;O.rapid2=r.R2;O.rapidOn=true;O.live=null;O.rapidOnly=true;try{return f()}finally{[O.rapid,O.rapid2,O.rapidOn,O.live,O.rapidOnly]=K}};
 O.rapidShare=(h,g)=>{const w=new Float32Array(g.n);for(const[D]of parts(h)){const r=read('T',clamp(h,D.h0,D.h1),g,D);for(let i=0;i<g.n;i++)w[i]=Math.max(w[i],r.w[i])}return w};
-O.rainScore=null;const seen={};O.freshRapid=async db=>{const M=(await Promise.all(['w','m','e'].map(a=>db.doc('us/rmeta_'+a).get()))).filter(d=>d.exists).map(d=>d.data()).filter(m=>okM(m)&&Date.now()-Date.parse(m.t0)<20*H36);{const H=M.map(m=>m.hr).filter(h=>Array.isArray(h)&&h.length===5);if(H.length)O.rainScore=[1,3,6,9,12].map((l,j)=>{const s=i=>[0,1,2,3].map(k=>H.reduce((a,h)=>a+(+h[j]?.[i]?.[k]||0),0)),r=s(0),h=s(1);return r[3]>0&&r[2]>0&&h[2]>0?{l,n:r[3],r:1-r[1]/r[2],h:1-h[1]/h[2]}:null}).filter(Boolean)}
+O.rainScore=null;const seen={};O.freshRapid=async db=>{let M=(await Promise.all(['w','m','e'].map(a=>db.doc('us/rmeta_'+a).get()))).filter(d=>d.exists).map(d=>d.data()).filter(m=>okM(m)&&Date.now()-Date.parse(m.t0)<20*H36);{const H=M.map(m=>m.hr).filter(h=>Array.isArray(h)&&h.length===5);if(H.length)O.rainScore=[1,3,6,9,12].map((l,j)=>{const s=i=>[0,1,2,3].map(k=>H.reduce((a,h)=>a+(+h[j]?.[i]?.[k]||0),0)),r=s(0),h=s(1);return r[3]>0&&r[2]>0&&h[2]>0?{l,n:r[3],r:1-r[1]/r[2],h:1-h[1]/h[2]}:null}).filter(Boolean)}
+  // the three strips of one and the same hour: while a new run is still coming in, the one before stays
+  {const N=lists(M,0);if(N.length){HL=N;M='wme'.split('').map(a=>N[0].P[a])}}
   if(!M.length||M.every(m=>seen[m.area]?.made===m.made))return false;
-  const D=await Promise.all(M.map(async m=>{if(seen[m.area]?.made===m.made)return seen[m.area].D;const D=await read1(db,m);if(!D)return null;seen[m.area]={made:m.made,D};return D})),L=D.filter(Boolean);if(!L.length)return false;await O.setRapid(L);HL=lists(M,0);return true};
+  const D=await Promise.all(M.map(async m=>{if(seen[m.area]?.made===m.made)return seen[m.area].D;const D=await read1(db,m);if(!D)return null;seen[m.area]={made:m.made,D};return D})),L=D.filter(Boolean);if(!L.length)return false;await O.setRapid(L);return true};
 // the second day: all three strips of the same hour, or none
 let got2=0;O.freshRapid2=async db=>{const M=(await Promise.all(['w','m','e'].map(a=>db.doc('us/rmeta2_'+a).get()))).filter(d=>d.exists).map(d=>d.data()).filter(m=>okM(m)&&Date.now()-Date.parse(m.t0)<20*H36);if(M.length<3||M.some(m=>m.t0!==M[0].t0)||got2===M[0].t0)return false;
   const D=await Promise.all(M.map(m=>read1(db,m,'2')));if(D.some(x=>!x))return false;const R=await O.mkRapid(D,30);if(!R)return false;O.rapid2=R;HL2=lists(M,24);got2=M[0].t0;O.rev=(O.rev||0)+1;return true};
