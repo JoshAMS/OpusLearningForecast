@@ -405,14 +405,18 @@ def writes(f,g=None,x3=None): # f: saved answer of db_list on the collection "co
                     X.append({'op':'set','path':'arch/P%s_%d'%(q['id'],i),'file_path':f1});z+=b
                 end.append(o('snd','sndmeta.json'));old+=[{'op':'delete','path':'arch/P%s_%d'%(was['id'],i),'ifVersion':1} for i in range(was['hours'])] if was.get('id') else []
     if os.path.exists(W+'out/tc.json'):end.append(e('tc','tc.json'))
-    # the list of hourly reports that a finished run has used. Only reports on it may be removed, and only after 30 days
+    # the list of hourly reports that a finished run has used. Only reports on it may be removed, and only after 10 days
     now=dt.datetime.now(dt.timezone.utc);day=lambda n:(now-dt.timedelta(days=n)).strftime('%Y%m%d%H');ids=set(((V.get('used') or {}).get('data') or {}).get('ids',[]))
     def rows(p):
         for l in open(p) if p and p!='none' and os.path.exists(p) else []:
             try:d=json.loads(l)
             except Exception:continue
             if re.fullmatch(r'20\d{8}',str(d.get('id',''))):yield d
-    old+=[{'op':'delete','path':'obs/'+d['id'],'ifVersion':d['version']} for d in rows(x3) if d['id']<day(OBSDAYS) and d['id'] in ids]
+    past=[d for d in rows(x3) if d['id']<day(OBSDAYS) and d['id'] in ids]
+    if past: # first into the library on GitHub (branch "reports"); only what is safely there is taken off the page
+        try:import github;safe=github.library(past)
+        except Exception as x:safe=set();print('NOTE old reports stay on the page, the library did not take them:',repr(x)[:200])
+        old+=[{'op':'delete','path':'obs/'+d['id'],'ifVersion':d['version']} for d in past if d['id'] in safe]
     ids|={d['id'] for d in rows(W+'in/obs.txt') if d['id']<=re.sub(r'\D','',m['an'])[:10]};json.dump({'ids':sorted(i for i in ids if i>=day(2*OBSDAYS))},open(W+'out/used_%s.json'%slot,'w'));end.append(e('used','used_%s.json'%slot))
     for i,c in enumerate(C):print('CALL',i+1,json.dumps(c))
     print('LAST CALL',json.dumps(end))
@@ -482,7 +486,7 @@ def longwrites(f): # the two weeks, saved after the rest. f: saved answer of db_
     print('LAST CALL',json.dumps(end))
     if old:print('THEN, with db_write, ops:',json.dumps(old))
 in_=lambda:dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ') # when a run is in: the page tells from it how long runs take
-OBSDAYS=30;SEEN=70 # maps of what happened: 35 days
+OBSDAYS=10;SEEN=70 # maps of what happened: 35 days
 if __name__=='__main__':
     if sys.argv[1:2] in(['writes'],['longwrites'],['uswrites'],['akwrites']): # what they list also goes to GitHub, see github.py
         try:import github;print=github.tee
