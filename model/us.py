@@ -57,7 +57,7 @@ def surface(t0,cache=None): # sea and lake temperature, ice and snow cover: dail
     for back in range(6,54,6):
         t=H0+dt.timedelta(hours=(int(t0)//6)*6-back+6)
         if t>H0+dt.timedelta(hours=float(t0)-3.5) :continue
-        c=cache and '%s/sfc_%s.npz'%(cache,t.strftime('%Y%m%d%H'))
+        c=cache and '%s/sfc%s_%s.npz'%(cache,'w' if BOXC else '',t.strftime('%Y%m%d%H'))
         if c and os.path.exists(c):return dict(np.load(c))
         try:
             b='https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.%s/%02d/atmos/gfs.t%02dz.pgrb2.0p25.f000'%(t.strftime('%Y%m%d'),t.hour,t.hour);rd=lambda u,r=None:urllib.request.urlopen(urllib.request.Request(u,headers={'Range':'bytes='+r} if r else {}),timeout=60).read();I=[l.split(':') for l in rd(b+'.idx').decode().split('\n') if l];o={}
@@ -80,6 +80,19 @@ def _table(v,h): # one table of reports -> rows for us.c: hour, x, y, height, T,
     y,x=ll2ij(a[:,0],a[:,1]);k=(x>4)&(x<NX-5)&(y>4)&(y<NY-5);a,x,y=a[k],x[k],y[k];r=map_coordinates(ROT,[y,x],order=1);u,w=a[:,5]*np.cos(r)-a[:,6]*np.sin(r),a[:,5]*np.sin(r)+a[:,6]*np.cos(r)
     z=a[:,2];P=a[:,8]*100;ps=np.where(np.isfinite(P)&np.isfinite(z),101325*((P/101325)**.190263-2.25577e-5*z)**(1/.190263),np.nan) # altimeter setting -> pressure at the station
     return np.stack([np.full(len(x),float(h)),x,y,z,a[:,3]+273.15,a[:,4]+273.15,u,w,ps,np.where(np.isfinite(ps),np.nan,a[:,7]*100)],1)
+def air_at(C,z,y,x,h,wind=False): # the model's own air (deg C, or its wind in m/s) at height h (m) over places (row, column): C = columns of one hour, z = height of the ground
+    from numpy import interp
+    cs=z.shape[0]//C.shape[1];n=np.zeros(len(h));s=n.copy();J,I=(y-.5)/cs,(x-.5)/cs;j0,i0=np.floor(J).astype(int),np.floor(I).astype(int);A_,B_=AH[:,None],BH_[:,None]
+    for dj in(0,1):
+        for di in(0,1):
+            j,i=np.clip(j0+dj,0,C.shape[1]-1),np.clip(i0+di,0,C.shape[2]-1);w=(1-abs(J-j).clip(0,1))*(1-abs(I-i).clip(0,1))+1e-3;ps=C[0,j,i];ph=A_+B_*ps;p=.5*(ph[1:]+ph[:-1]);T=C[5:5+L,j,i];X=T-273.15 if not wind else np.hypot(C[5+L:5+2*L,j,i],C[5+2*L:5+3*L,j,i]);zg=.25*(z[cs*j,cs*i]+z[cs*j+1,cs*i]+z[cs*j,cs*i+1]+z[cs*j+1,cs*i+1]);zz=np.zeros_like(T);b,q=zg,ps
+            for k in range(L-1,-1,-1):zz[k]=b+287.05*T[k]/9.81*np.log(q/p[k]);b,q=zz[k],p[k]
+            t=np.array([interp(h[m],zz[::-1,m],X[::-1,m]) for m in range(len(h))]);g=w*(h>zg+80);s+=g*t;n+=g
+    return np.where(n>0,s/np.maximum(n,1e-9),np.nan)
+def on_peaks(T2,C,z,zm,y,x,h,wind=False): # the 2 m temperature (deg C) at stations of height h where the ground of the model is at zm: a fixed step with height, but on ridges and peaks mostly the model's own air up there (as upT in us.c)
+    t=T2+(0 if wind else (zm-h)*.0065);a=(.8 if wind else .75)*np.clip((h-zm-120)/120,0,1);k=a>0 # wind: up there about .8 of the free wind reaches the instrument
+    if k.any():u=air_at(C,z,y[k],x[k],h[k],wind)*(.85 if wind else 1);t=t.copy();t[k]=np.where(np.isfinite(u),(1-a[k])*t[k]+a[k]*np.nan_to_num(u),t[k])
+    return t
 def run(states,t0,surface_reports,hours=48,balloons=None,warm=6,sfc=None,cache=None,dt_={'6':60,'3':float(os.environ.get('DT3',30))}.get(USR,120),env=None,keep=False,log=print,nudge=True,radar=True,start=None,fill=False): # start: hour of the first step, if not that of the first map. fill: no run, only the columns of the global maps on this grid
     """states: {hour from t0: state as oc.load() gives it}, 3-hourly or hourly, covering 0..hours; earlier ones (-6, -3: the global analyses) let the run start earlier and take in reports hour by hour.
     t0: hours since 1970. surface_reports: {hour since 1970: table} from metar.fetch and/or obs.surface tables, or a list of such dicts. balloons: {hour: list} as obs.balloons gives.

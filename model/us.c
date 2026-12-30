@@ -354,6 +354,10 @@ PAR for(int j=3;j<NY-3;j++)for(int k=0;k<4;k++){float rr=(nst?.05f:.004f)*(4-k)*
 /* ---- observations: optimal interpolation of what the reports say minus what the model has ---- */
 typedef struct{float h,x,y,z,T,Td,u,v,ps,slp;}Ob;typedef struct{float h,x,y,d[5][13];/* z, T, T-Td, u, v on BL; z at 50 mb: how much to doubt the wind (none: .6) */}Bal;static Ob*ob;static Bal*bo;static int nob,nbo;static const float BL[13]={1000,925,850,700,500,400,300,250,200,150,100,70,50};
 static float at2(float a[NY][NX],float x,float y){int i=CLIP((int)x,0,NX-2),j=CLIP((int)y,0,NY-2);float s=x-i,t=y-j;return (1-t)*((1-s)*a[j][i]+s*a[j][i+1])+t*((1-s)*a[j+1][i]+s*a[j+1][i+1]);}
+/* a station on a ridge or a peak stands far above the ground of its cell. On clear nights it is warmer up there, not colder: what the model says there is mostly its own air at that height (checked in Colorado, 29 Dec 2026: miss 14.7 -> 3.6 F) */
+static float P_PEAK=.75f;
+static float upT(float x,float y,float dz){float b=at2(T2,x,y)-.0065f*dz,a=P_PEAK*CLIP((dz-120)/120,0.f,1.f);if(a<=0)return b;int i=CLIP((int)(x+.5f),0,NX-1),j=CLIP((int)(y+.5f),0,NY-1);float P=ps[j][i],z=0,zo=0,to=0;
+  for(int k=L-1;k>=0;k--){float a1=A[k]+B[k]*P,b1=A[k+1]+B[k+1]*P,p=.5f*(a1+b1),t=th[j][k][i]*powf(p*1e-5f,KAP),h=R*t*(1+.608f*qv[j][k][i])/p*(b1-a1)/GR,zm=z+.5f*h;if(zm>=dz){float w=k<L-1?(dz-zo)/MAX(zm-zo,1.f):1;return (1-a)*b+a*(k<L-1?to+w*(t-to):t);}zo=zm;to=t;z+=h;}return b;}
 /* n reports, nf fields each; L in km; hz: height difference over which reports stop counting; out: nf maps */
 static void oi(int n,const float*x,const float*y,const float*z,const float*sea,const float*er,float*d,int nf,float Lk,float hz,float*out){float*a=al((size_t)n*n*4+64);float g=DX/1000/Lk;if(n<3){memset(out,0,(size_t)nf*G2*4);free(a);return;}
 PAR for(int i=0;i<n;i++){S_ for(int j=0;j<=i;j++){float r=g*sqrtf((x[i]-x[j])*(x[i]-x[j])+(y[i]-y[j])*(y[i]-y[j])),h=(z[i]-z[j])/hz;a[(size_t)i*n+j]=(1+r)*expf(-r-h*h)*(sea[i]!=sea[j]?.4f:1.f);}a[(size_t)i*n+i]+=er[i]*er[i];}
@@ -432,7 +436,7 @@ PAR for(int j=0;j<NY;j++)FI{Ip[j][i]=DP[0][j][i];df[j][i]=DP[0][j][i]/ps[j][i]*R
 PAR for(int j=1;j<NY-1;j++)FK for(int i=1;i<NX-1;i++){float p=.5f*(A[k]+A[k+1]+(B[k]+B[k+1])*ps[j][i]),l=logf(p/3e4f)/logf(1e5f/3e4f),w=CLIP(l,0.f,1.f),f=MAX(fc[j][i],5e-5f);if(p>3e4f)It[j][k][i]+=-df[j][i]/(R*1.204f)*powf(p*1e-5f,-KAP);
     float ug=-w/f*mm[j][i]*(df[j+1][i]-df[j-1][i])/(2*DX),vg=w/f*mm[j][i]*(df[j][i+1]-df[j][i-1])/(2*DX),c=.85f/(1+sqrtf(ug*ug+vg*vg)/15);Iu[j][k][i]+=ug*c;Iv[j][k][i]+=vg*c;}
   /* warmth and moisture near the ground: through the mixed layer by day, in a shallow layer on calm nights */
-  n=0;EACH if(HAS(q->T)){BASE(0)float zm=at2(zs,q->x,q->y),dz=(HAS(q->z)?q->z:zm)-zm;if(fabsf(dz)>500)continue;b[4][n]=.5f+fabsf(dz)/300;b[5][n]=q->T-(at2(T2,q->x,q->y)-.0065f*dz);n++;}
+  n=0;EACH if(HAS(q->T)){BASE(0)float zm=at2(zs,q->x,q->y),dz=(HAS(q->z)?q->z:zm)-zm;if(fabsf(dz)>500)continue;b[4][n]=.5f+fabsf(dz)/300;b[5][n]=q->T-upT(q->x,q->y,dz);n++;}
   one("T 2 m",n,b[0],b[1],b[2],b[3],b[4],b[5],1,P_LT,450,18,o);memcpy(o+3*G2,o,G2*4);
   n=0;EACH if(HAS(q->Td)){BASE(0)float zm=at2(zs,q->x,q->y),dz=(HAS(q->z)?q->z:zm)-zm;if(fabsf(dz)>500)continue;float p=at2(ps,q->x,q->y);b[4][n]=.55f+fabsf(dz)/300;b[5][n]=1000*(qsw(q->Td,p)-at2(Q2,q->x,q->y));n++;}
   one("moisture",n,b[0],b[1],b[2],b[3],b[4],b[5],1,P_LT,450,8,o+2*G2);
@@ -584,7 +588,7 @@ static void keepfed(const char*fn,int ns){A3*X[]={u,v,th,qv};float*b=al(4*sizeof
 static void state_at(double t){float w=CLIP((t-gtimes[b0])/(gtimes[b0+1]-gtimes[b0]),0.,1.);PAR for(int j=0;j<NY;j++){FK for(int i=0;i<NX;i++){u[j][k][i]=(1-w)*Bu[0][j][k][i]+w*Bu[1][j][k][i];v[j][k][i]=(1-w)*Bv[0][j][k][i]+w*Bv[1][j][k][i];th[j][k][i]=(1-w)*Bt[0][j][k][i]+w*Bt[1][j][k][i];qv[j][k][i]=(1-w)*Bq[0][j][k][i]+w*Bq[1][j][k][i];}for(int i=0;i<NX;i++)ps[j][i]=(1-w)*Bp[0][j][i]+w*Bp[1][j][i];}}
 int main(int ac,char**av){if(ac==2&&!strcmp(av[1],"rad")){radtest();return 0;}if(ac<3)return 1;
 #define EV(n,x) if(getenv(n))x=atof(getenv(n));
-  EV("SKIN",P_SKIN)EV("CZIL",P_CZIL)EV("TAIL",P_TAIL)EV("LAM",P_LAM)EV("AUT",P_AUT)EV("RS",P_RS)EV("CU",P_CU)EV("LT",P_LT)EV("LP",P_LP)EV("RADW",P_RAD)EV("VIRGA",P_VIR)EV("SLOT",P_SLOT)EV("EVA",P_EVA)EV("EVR",P_EVR)EV("BAL",P_BAL)EV("COL",P_COL)EV("BERR",P_BERR)EV("GEO",P_GEO)EV("LOWT",P_LOWT)EV("HEAT",P_HEAT)EV("WET",P_WET)EV("DEW",P_DEW)EV("WDAY",P_WDAY)EV("DBGT",dbgt)EV("RADTAIL",rtail)EV("COLS",cstr)EV("COLOFF",coff)EV("DUMP0",dmp0)
+  EV("SKIN",P_SKIN)EV("CZIL",P_CZIL)EV("PEAK",P_PEAK)EV("TAIL",P_TAIL)EV("LAM",P_LAM)EV("AUT",P_AUT)EV("RS",P_RS)EV("CU",P_CU)EV("LT",P_LT)EV("LP",P_LP)EV("RADW",P_RAD)EV("VIRGA",P_VIR)EV("SLOT",P_SLOT)EV("EVA",P_EVA)EV("EVR",P_EVR)EV("BAL",P_BAL)EV("COL",P_COL)EV("BERR",P_BERR)EV("GEO",P_GEO)EV("LOWT",P_LOWT)EV("HEAT",P_HEAT)EV("WET",P_WET)EV("DEW",P_DEW)EV("WDAY",P_WDAY)EV("DBGT",dbgt)EV("RADTAIL",rtail)EV("COLS",cstr)EV("COLOFF",coff)EV("DUMP0",dmp0)
   for(int j=0;j<NY;j++)for(int i=0;i<NX;i++)dewm[j][i]=-1;
   fin=fopen(av[1],"rb");fo=fopen(av[2],"wb");if(!fin||!fo)return 1;float hd[16];rd(hd,16);if((int)hd[0]!=NX||(int)hd[1]!=NY||(int)hd[2]!=L){fprintf(stderr,"grid does not match\n");return 1;}
   NG=hd[3];GNX=hd[4];GNY=hd[5];NT_=hd[6];double hs=hd[7],he=hd[8],utc0=hd[9],doy0=hd[10];dt=hd[11];DX=hd[12];nob=hd[13];nbo=hd[14];float feedh=hd[15];nsub=2*(int)ceil(dt/(DX/9656*15)/2-1e-3);nsub=MAX(nsub,4);n0sub=MAX((int)ceil(nsub/3.-1e-3),2);float cf[4];rd(cf,4);C0=cf[0];C1=cf[1];C2=cf[2];C3=cf[3];rd(A,L+1);rd(B,L+1);gsh=al((NG+1)*4);rd(gsh,NG+1);rd(gtimes,NT_);Gz=al((size_t)GNX*GNY*4);rd(Gz,GNX*GNY);

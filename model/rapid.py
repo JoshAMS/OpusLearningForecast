@@ -492,9 +492,15 @@ def main():
     if len(m)>NPT:q=np.argsort((np.rint(m[:,0]*7919)+np.rint(m[:,1]*104729))%9973)[:NPT];m,x,y=m[q],x[q],y[q]
     pt=lambda a:map_coordinates(np.asarray(a,float),[y,x],order=1);dz=(pt(f['z'])-m[:,2])*.0065;F=np.full((len(LEADS),3,len(m)),np.nan);C=np.zeros_like(F)
     td=lambda t,rh:(lambda q:243.5*q/(17.67-q))(np.log(np.clip(rh,2,100)/100)+17.67*t/(t+243.5))
+    def peak(t,l,dz,wind=False): # stations on ridges: the model's own air at their height, not a fixed step
+        try:
+            q=[us.on_peaks(t,f['columns'][min(n,len(f['columns'])-1)],f['z'],pt(f['z']),y,x,m[:,2],wind) for n in sorted({l//3,-(-l//3)})];return q[0] if len(q)==1 else q[0]+(q[1]-q[0])*(l%3)/3
+        except Exception as e:
+            if l==LEADS[0]:say('NOTE stations on ridges:',repr(e)[:160])
+            return t+dz
     for i,l in enumerate(LEADS):
         if l<nh:
-            F[i]=[pt(ff['T2'][l])+dz,pt(td(ff['T2'][l],ff['RH2'][l]))+dz*.3,pt(np.hypot(ff['U10'][l],ff['V10'][l]))]
+            F[i]=[peak(pt(ff['T2'][l]),l,dz),pt(td(ff['T2'][l],ff['RH2'][l]))+dz*.3,peak(pt(np.hypot(ff['U10'][l],ff['V10'][l])),l,0*dz,True)]
             C[i]=[mem.field(v,l,(T+l)%24,m[:,0],m[:,1]) for v in range(3)]
     mem.add(T,m[:,0],m[:,1],F,C,**({'arm':int(on)} if LS else {}))
     s4=lambda a:cv2.resize(a.astype(np.float32),(us.NX,us.NY),interpolation=cv2.INTER_LINEAR);la,lo=us.LA[4::8,4::8],us.LO[4::8,4::8]
