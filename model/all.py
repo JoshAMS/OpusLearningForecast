@@ -54,6 +54,6 @@ if done:
     a=subprocess.run(P('archive.py'),capture_output=True,text=True);print(a.stdout[-600:],a.stderr[-600:] if a.returncode else '')
 new='' # GFS, the Euro and ICON are only scored here; the page does not show them
 if done:
-    part('score.py',[],300);part('longlearn.py',[],300);part('why.py',[],900);part('guard.py',[],120)
+    part('score.py',[],300);part('longlearn.py',[],300);part('why.py',[],max(60,min(900,11400-(time.time()-t)))) if time.time()-t<11300 else print('NOTE late: no search for causes this time',flush=True);part('guard.py',[],120)
     print('READY TO SAVE %.0f s'%(time.time()-t),'| new model files:',new,flush=True)
 else:print('NO NEW RUN','%.0f s'%(time.time()-t),HELP(),'| new model files:',new)
