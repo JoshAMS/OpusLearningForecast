@@ -163,7 +163,7 @@ def main():
         MT=dict(metar.fetch(int(hn)-1,T,CD+'/metar'))
         if T in MT or T%12==0 or os.environ.get('NOW') or k==3:break
         time.sleep(45)
-    env=dict(NH='1',CU='0',STORM=W+'storm.raw',COLS='4',**({} if os.environ.get('NOSUP') else {'PSAVE':'%g,%g,%g,%s'%(*SUPT,SUPDT,W+'parent.raw')}));h=begin(us,W+'init.raw');S=int(h-T);say('box %d x %d cells of %.2f miles around %.1fN %.1fW, first state from Rapid at %s, start of the forecast %s, %.0f s'%(NB,NB,DXB/1609.34,o['la'],-o['lo'],iso(h),iso(T),time.time()-t0))
+    env=dict(NH='1',CU='1',STORM=W+'storm.raw',COLS='4',**({} if os.environ.get('NOSUP') else {'PSAVE':'%g,%g,%g,%s'%(*SUPT,SUPDT,W+'parent.raw')}));h=begin(us,W+'init.raw');S=int(h-T);say('box %d x %d cells of %.2f miles around %.1fN %.1fW, first state from Rapid at %s, start of the forecast %s, %.0f s'%(NB,NB,DXB/1609.34,o['la'],-o['lo'],iso(h),iso(T),time.time()-t0))
     if not -4<=S<=0:raise RuntimeError('the state of Rapid is from the wrong hour: %d'%S)
     if not os.environ.get('NOLIT'):
         try:c_,n_=strikes(us,S,T,now,W+'lit.raw');env['LIT']=W+'lit.raw';say('lightning until now: %d quarters of an hour, %d cells'%(n_,c_))

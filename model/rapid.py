@@ -679,7 +679,7 @@ def atpoints(us,ff,f,m,x,y,L_,mem,T,first=0): # the forecast at the stations m f
         g=lambda k,q=1:pt(f[k][k0+i])*q if k in f and f[k] is not None else np.full(len(m),np.nan)
         for k,v in dict(T=us.on_peaks(t,C,f['z'],z,y,x,h),D=pt(td(ff['T2'][i],ff['RH2'][i]))+(z-h)*.0065*.3,Ts=g('Tskin'),T8=pt(ff['T850'][i]),P=pt(ff['SLP'][i]),R=pt(ff['rain'][i]),Sn=g('snow'),S=us.on_peaks(w,C,f['z'],z,y,x,h,True),U=pt(ff['U10'][i]),V=pt(ff['V10'][i]),cl=g('cloud'),pb=g('pbl'),lw=g('lwdown'),cT=c[0],cD=c[1],cS=c[2]).items():o[k].append(v)
     return {**{k:np.array(v) for k,v in o.items()},'z':z,'swe':pt(f['swe'][k0]) if 'swe' in f and f['swe'] is not None else np.full(len(m),0.)}
-HKEEP,HKEEP2=12,2 # hourly runs and 5-day runs that the page can still open; GitHub keeps three days of both
+HKEEP,HKEEP2=12,1 # hourly runs and 5-day runs in the database of the page (100 MB at most); the 5-day runs of three days lie as files beside the page (us/rold), GitHub keeps three days of both
 def writes(fn,q=''): # q='2': the way to 48 hours. fn: saved answer of db_list on the page's collection "us". Prints the files arguments for db_write_files: the pieces first, the record that names them last
     A=os.environ['AREA'];U={}
     if fn!='none' and os.path.exists(fn):
