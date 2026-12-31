@@ -31,13 +31,18 @@ def pic(prod,t,cache,tol): # as echo.pic, also for the maps with cells half as w
     try:v=E.codes_get_array(h,'values',ktype=np.float32)
     except Exception:v=E.codes_get_array(h,'values')
     E.codes_release(h);v=v.reshape(7000,14000);return np.maximum(np.maximum(v[::2,::2],v[1::2,::2]),np.maximum(v[::2,1::2],v[1::2,1::2])).astype(np.float32)
+def rainmap(p,t): # rain of the hour up to t. Radar alone sees less than half of it at the mountains of the West (30 Dec 2026: 12 boxes): the maps corrected with rain gauges come first
+    for n in('MultiSensor_QPE_01H_Pass2','MultiSensor_QPE_01H_Pass1','RadarOnly_QPE_01H'):
+        try:return p(n,t)
+        except Exception as e:x=e
+    raise x
 def seen(h,cache): # what the radar saw in the hours of a box, on its grid
     from scipy.ndimage import maximum_filter,uniform_filter;os.makedirs(cache,exist_ok=True)
     b=h['box'];la=b[3]-(np.arange(h['H'])+.5)*(b[3]-b[1])/h['H'];lo=b[0]+(np.arange(h['W'])+.5)*(b[2]-b[0])/h['W'];j0,j1=max(int((55-b[3])*100)-8,0),min(int((55-b[1])*100)+8,3500);i0,i1=max(int((b[0]+130)*100)-8,0),min(int((b[2]+130)*100)+8,7000)
     J=np.clip(np.rint((55-la)*100-.5).astype(int)-j0,0,j1-j0-1);I=np.clip(np.rint((lo+130)*100-.5).astype(int)-i0,0,i1-i0-1);sy,sx=max(int(round((b[3]-b[1])/h['H']*100)),1),max(int(round((b[2]-b[0])/h['W']*100)),1);cut=lambda a:a[j0:j1,i0:i1]
     top=lambda a:maximum_filter(np.maximum(cut(a),0),(sy,sx))[np.ix_(J,I)];mean=lambda a:uniform_filter(np.maximum(cut(a),0),(sy,sx))[np.ix_(J,I)];F={k:[] for k in SEE};ok=[]
     for x in h['h']:
-        t=day(h['T']+x);p=lambda n,t,tol=12:pic(n,t,cache,tol);Z=[p('MergedReflectivityQCComposite',t-dt.timedelta(minutes=q),6) for q in(0,15,30,45)];F['E'].append(top(np.max(Z,0)));F['R'].append(mean(p('RadarOnly_QPE_01H',t)));F['ML'].append(top(p('RotationTrackML60min',t))*1);F['LL'].append(top(p('RotationTrack60min',t))*1);F['I'].append(top(p('MESH_Max_60min',t)));ok.append(mean((p('RadarQualityIndex',t)>=.6)*1.)>.5) # below .6 mountains hide too much: rain in the gauge, none on the radar
+        t=day(h['T']+x);p=lambda n,t,tol=12:pic(n,t,cache,tol);Z=[p('MergedReflectivityQCComposite',t-dt.timedelta(minutes=q),6) for q in(0,15,30,45)];F['E'].append(top(np.max(Z,0)));F['R'].append(mean(rainmap(p,t)));F['ML'].append(top(p('RotationTrackML60min',t))*1);F['LL'].append(top(p('RotationTrack60min',t))*1);F['I'].append(top(p('MESH_Max_60min',t)));ok.append(mean((p('RadarQualityIndex',t)>=.6)*1.)>.5) # below .6 mountains hide too much: rain in the gauge, none on the radar
     return {k:np.stack(v) for k,v in F.items()},np.stack(ok)
 def rapidrain(git,h): # OLF-Rapid's rain of the same start hour, if its run is still in the copy on GitHub -> (hours, y, x)
     git('fetch','-q','--depth','1','--filter=blob:none','origin','+refs/heads/runs:refs/remotes/origin/runs');rd=lambda n:json.loads(git('cat-file','blob','refs/remotes/origin/runs:'+n));b=h['box'];la=b[3]-(np.arange(h['H'])+.5)*(b[3]-b[1])/h['H'];lo=b[0]+(np.arange(h['W'])+.5)*(b[2]-b[0])/h['W'];LO,LA=np.meshgrid(lo,la);import cv2;S=np.zeros((len(h['h']),h['H'],h['W']));V=np.zeros((h['H'],h['W']))
