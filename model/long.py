@@ -118,7 +118,7 @@ if __name__=='__main__':
             if not ok5:ok5=part('ens','85')
         else:ok5=part('ens','85')
         say('group done')
-        z=np.load(D+'near.npz');b0,made=float(z['b0']),str(z['made']);t0=dt.datetime.strptime(made,'%Y-%m-%dT%H:%M:%SZ');late=float(os.environ.get('WAITMAX',165))*60;old=lambda:(dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)-t0).total_seconds();import handover
+        z=np.load(D+'near.npz');b0,made=float(z['b0']),str(z['made']);t0=dt.datetime.strptime(made,'%Y-%m-%dT%H:%M:%SZ');late=float(os.environ.get('WAITMAX',195))*60;old=lambda:(dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)-t0).total_seconds();import handover
         p=part('main','255',wait=False);own=None;got=False # its own five days go on meanwhile, in case the world run does not come
         while not os.environ.get('NOWORLD'):
             try:got=handover.take(b0,made,D,W+'day5.json')
