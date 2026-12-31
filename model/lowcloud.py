@@ -24,7 +24,7 @@ def seen(sat,t,la,lo,cache): # -> share of cloudy points within 6 miles, pressur
             bad=~np.isfinite(v);w=uniform_filter(1.-bad,5);m=uniform_filter(np.where(bad,0,v),5);W=map_coordinates(w,q,order=1,cval=0);R.append(np.where(W>.9,map_coordinates(m,q,order=1,cval=0)/np.maximum(W,.1),np.nan))
         else:R.append(map_coordinates(v,q,order=0,cval=np.nan))
     return R[0],R[1],za,t_
-LIVE=False
+LIVE=True # since 30 Dec 2026: upper Midwest and Minnesota 12-20 % smaller temperature misses at 5-9 hours, five other places the same as before
 P_=dict(top=2200.,thick=300.,qc=1.5e-4,wet=.93,cool=float(os.environ.get('LCCOOL','.7'))) # cool: share of the step to saturation that is made by cooling, the rest by more vapour
 def correct(path,us,t,cache,log=print):
     NY,NX,L=us.NY,us.NX,us.L;a=np.fromfile(path,'<f4').reshape(-1,NY,NX);n0=7;M=lambda v:a[n0+v*L:n0+(v+1)*L];A,B=us.AH,us.BH_;ps=a[1];K=L-18 # only the lowest 18 layers
