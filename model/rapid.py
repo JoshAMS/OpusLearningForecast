@@ -491,6 +491,10 @@ def main():
             try:
                 import vapor;vapor.correct(W+'init.raw',us,H0+dt.timedelta(hours=st['h']),CD+'/goes',say)
             except Exception as e:say('NOTE satellite vapour not used:',repr(e)[:160])
+            try:
+                import lowcloud
+                if (lowcloud.LIVE or os.environ.get('LC')) and not os.environ.get('NOLC'):lowcloud.correct(W+'init.raw',us,H0+dt.timedelta(hours=st['h']),CD+'/goes',say)
+            except Exception as e:say('NOTE low cloud of the satellites not used:',repr(e)[:160])
     else:S=max(max([h for h in E if h<=-3] or [min(E)]),-6);say('no fresh state of its own: starts from the long run,',S,'hours')
     S=min(S,-2) if 'INIT' not in env else S;env['DUMP0']=str(max(S,-2))
     os.environ.setdefault('DT3','45' if 4<now.month<10 else '60');dt_=float(os.environ['DT3']) # strong storms rise too fast for the long step

@@ -2,7 +2,7 @@
 python3 github.py PART (world, us, long, alaska, w, m, e), after "writes": sends the files that "writes" listed. What is deleted here is deleted there too.
 Nothing is downloaded but names; the branch keeps one commit, so that files that were deleted do not go on taking up room."""
 import json,os,re,subprocess,sys,time,random,datetime as dt
-W=os.path.dirname(os.path.abspath(__file__))+'/';URL=os.environ.get('GHURL','https://github.com/JoshAMS/OpusLearningForecast');BR='runs';G=os.environ.get('GHDIR',W+'gh');NOTE_=W+'out/gh.json'
+W=os.path.dirname(os.path.abspath(__file__))+'/';URL=os.environ.get('GHURL','https://github.com/JoshAMS/OpusLearningForecast');BR='runs';G=os.environ.get('GHDIR',W+'gh');note_=lambda c:W+'out/gh_%s.json'%c # each kind of "writes" has a list of its own: the US machine lists two runs before it sends them
 SEEN_={'set':{},'rm':[]}
 def tee(*a,**k): # stands in for print while "writes" lists its files, and notes them down
     print(*a,**k);t=' '.join(str(x) for x in a)
@@ -15,7 +15,7 @@ def tee(*a,**k): # stands in for print while "writes" lists its files, and notes
                 if x['op']=='set':SEEN_['set'][p]=x['file_path']
                 elif x['op']=='delete':SEEN_['rm'].append(p)
         else:return
-        json.dump(SEEN_,open(NOTE_,'w'))
+        json.dump(SEEN_,open(note_(sys.argv[1]),'w'))
     except Exception as e:print('NOTE not noted for GitHub:',repr(e)[:120])
 def start(): # an empty copy that knows where the files are
     if not os.path.isdir(G+'/.git'):
@@ -225,7 +225,7 @@ def days(): # the full station tables of yesterday and the day before, if the li
     if len(D)>=3:
         for t in at.patterns(D):print('PATTERN',t)
 def main():
-    P=sys.argv[1];x=json.load(open(NOTE_));S={n:f for n,f in x['set'].items() if os.path.exists(f)}
+    P=sys.argv[1];x=json.load(open(note_({'us':'uswrites','long':'longwrites','alaska':'akwrites'}.get(P,'writes'))));S={n:f for n,f in x['set'].items() if os.path.exists(f)}
     for n in {'us':['us_mem.json'],'alaska':['ak_hand.json','ak_twin.json'],'long':['long_mem.json'],'w':['rmem_w.json'],'m':['rmem_m.json'],'e':['rmem_e.json']}.get(P,[]):
         if os.path.exists(W+'out/'+n):S['learned/'+n]=W+'out/'+n
     try:send(S,x['rm'],{'world':'world run','us':'US run','long':'two-week run','alaska':'Alaska run','box':'storm box','super':'super storm box'}.get(P,'Rapid '+P),models=None,daily={'learned/state.json':W+'out/state.json'} if P=='world' else None)
