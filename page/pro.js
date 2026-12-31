@@ -1,4 +1,4 @@
-/* Pro mode: soundings. The air column above a point, from OLF US (points every 12 miles, columns kept for every second one, every three hours for two days).
+/* Soundings. The air column above a point, from OLF US (points every 12 miles, columns kept for every second one, every three hours for two days).
    window.OFSND = {init(X), show(), hide(), draw(), open}: the large sounding under the map. peek(x,y), shut(), mini: the small one on the map. X: {box, small, us(), pin(), time(), getDb, limit, dark()} */
 {
 const O=window.OD,esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),S=window.OFSND={open:false,mini:false},{clamp}=O,H3=108e5;
