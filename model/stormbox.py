@@ -33,6 +33,12 @@ def energy(c,A,B): # c: [5+4L,y,x] -> most unstable CAPE and its lid (J/kg), win
             m=pp*np.exp(lp*(_+.5)/3);w=qs(t,m);g=(287.04*t/1004.6+2.5e6*w/1004.6)/(1+2.5e6**2*w/(1004.6*461.5*t*t));t=np.where(on&sat,t+g*lp/3,t)
         t=np.where(on&~sat,t2,t);qq=np.where(sat,qs(t,p[k]),h);bu=287.04*(t*(1+.608*qq)-T[k]*(1+.608*q[k]))*np.where(on,-lp,0);cape+=np.maximum(bu,0);cin+=np.where(cape<30,np.maximum(-bu,0),0);pp=np.where(on,p[k],pp)
     at=lambda a,zz:np.take_along_axis(a,np.abs(z-zz).argmin(0)[None],0)[0];return cape,cin,np.hypot(at(u,6000)-u[-1],at(v,6000)-v[-1])
+def unstable(D,h0,h1,LA,LO): # how much energy for storms there is between the hours h0 and h1 at these places: 0 none, 1 enough (Rapid's own columns)
+    A,B=np.array(levels());o=0
+    for m,h in enumerate(D['H3']):
+        if h0-2<h<h1+2:e,lid,_=energy(D['col'][m].astype(np.float64),A,B);o=np.maximum(o,np.clip(e/400,0,1)*np.clip(1.3-lid/120,0,1))
+    if np.ndim(o)<2:return None
+    y,x=ij3(LA,LO);return cv2.remap(cv2.blur(np.nan_to_num(o).astype(np.float32),(3,3)),((x-.5)/4+34).astype(np.float32),((y-.5)/4+20).astype(np.float32),cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)
 def lightning(now,cache,mins=35,times=False): # flashes of the last 30 minutes (or mins), GOES-East and West -> latitudes, longitudes (and minutes before now)
     import urllib.request,re,concurrent.futures as cf,netCDF4 as nc
     rd=lambda u:urllib.request.urlopen(u,timeout=40).read();la,lo,ti=[],[],[]
@@ -138,6 +144,11 @@ def begin(us,path): # the box's first state, from what Rapid's three strips had 
     with open(path,'wb') as f:
         f.write(r.astype('<f4').tobytes());f.write(S.astype('<f4').tobytes());f.write(M.astype('<f4').tobytes())
     return h
+SLR=(.5,1,2,3,4,5,7,10,15,25,40);SLF=((1,)*11,(1,1,1,.94,.94,.94,.94,.86,.76,.76,.64),(1,.97,.88,.85,.85,.78,.78,.78,.76,.66,.64),(.97,.88,.8,.78,.78,.78,.78,.78,.76,.66,.64)) # mm an hour -> what is left of it: no mountains, then 600 to 1200 m, 1200 to 1800 m, above 1800 m
+def slopes(r,z,dx): # the box lets too much rain and snow fall high in the mountains (31 Dec 2026, 20 boxes against radar with gauges, above 600 m: over 5 mm an hour on 2.7 to 4 times too much ground; lower down it is right or too little). Learned strength by strength on these, six tenths of it used (the whole of it took too much on 1 Jan 2027), never adds
+    n=lambda km:max(int(round(km*1000/dx)),1);q=np.asarray(z,np.float32);b=lambda a:cv2.blur(a,(n(34),)*2);c=np.where(np.sqrt(np.maximum(b(q*q)-b(q)**2,0))<100,0,np.digitize(q,[600,1200,1800]));m=cv2.blur(np.asarray(r,np.float32),(n(4.8),)*2);f=np.ones_like(m)
+    for k in(1,2,3):f=np.where(c==k,np.interp(m,SLR,SLF[k]),f)
+    return r*f
 # ---- what the page gets: pictures on a regular map of its own around the box ----
 def export(us,f,raw,T,made,o,path,t0=0):
     from scipy.ndimage import map_coordinates
@@ -145,7 +156,7 @@ def export(us,f,raw,T,made,o,path,t0=0):
     A=np.clip((np.minimum(np.minimum(J,us.NY-1-J),np.minimum(I,us.NX-1-I))-14)/14,0,1);jpg=lambda a,k,q_:'data:image/jpeg;base64,'+base64.b64encode(cv2.imencode('.jpg',np.clip(np.rint(a if k==1 else cv2.resize(a.astype(np.float32),None,fx=1/k,fy=1/k,interpolation=cv2.INTER_AREA)),0,255).astype(np.uint8),[cv2.IMWRITE_JPEG_QUALITY,q_])[1]).decode()
     a=np.fromfile(raw,'<f4').reshape(-1,1+8*us.NX*us.NY);t=a[:,0];S=a[:,1:].reshape(-1,8,us.NY,us.NX);k=t>t0+.01;t,S=t[k],S[k];D=dict(t0=iso(T),made=made,la=o['la'],lo=o['lo'],mi=round(us.DX/1609.34,2),box=[round(float(x),4) for x in(lo0,la0,lo1,la1)],W=Wd,H=H,pick=o,t=[round(float(x),2) for x in t],A=jpg(A*255,8,90),E=[jpg(np.clip(g(s[1]),0,80)*3.1,1,60) for s in S]);HR=sorted({int(np.ceil(x-1e-3)) for x in t});D['h']=HR
     top=lambda v:[np.max(S[(t>h-1+1e-3)&(t<=h+1e-3),v],0) for h in HR]
-    D['R']=[jpg((lambda r:np.where(r>.1,np.maximum(8,255*np.log(np.maximum(r,.1)/.1)/np.log(2000)),0))(g(S[(t>h-1+1e-3)&(t<=h+1e-3),0].sum(0))),1,62) for h in HR];rot=[np.max(np.abs(S[(t>h-1+1e-3)&(t<=h+1e-3),3]),0) for h in HR];D['U']=[jpg(np.clip(g(x)*min(1,us.DX/2414),0,510)/2,1,66) for x in rot];D['G']=[jpg(np.clip(g(x),0,63)*4,2,72) for x in top(4)];D['I']=[jpg(np.clip(g(x),0,100)*2.5,1,66) for x in top(6)] # rotation m2/s2 (cells three times as fine show about three times as much: brought to the scale of the storm box), gusts m/s, hail mm
+    D['R']=[jpg((lambda r:np.where(r>.1,np.maximum(8,255*np.log(np.maximum(r,.1)/.1)/np.log(2000)),0))(g(slopes(S[(t>h-1+1e-3)&(t<=h+1e-3),0].sum(0),us.fixed()['z'],us.DX) if os.environ.get('SLOPES') else S[(t>h-1+1e-3)&(t<=h+1e-3),0].sum(0))),1,62) for h in HR];rot=[np.max(np.abs(S[(t>h-1+1e-3)&(t<=h+1e-3),3]),0) for h in HR];D['U']=[jpg(np.clip(g(x)*min(1,us.DX/2414),0,510)/2,1,66) for x in rot];D['G']=[jpg(np.clip(g(x),0,63)*4,2,72) for x in top(4)];D['I']=[jpg(np.clip(g(x),0,100)*2.5,1,66) for x in top(6)] # rotation m2/s2 (cells three times as fine show about three times as much: brought to the scale of the storm box), gusts m/s, hail mm
     D['max']=dict(echo=round(float(S[:,1].max())),rise=round(float(S[:,2].max()),1),rot=round(float(max(x.max() for x in rot))),gust=round(float(max(x[20:-20,20:-20].max() for x in top(4))),1),hail=round(float(S[:,6].max())),rain=round(float(S[:,0].sum(0).max()),1),**({'spin':round(float(np.abs(S[:,7,20:-20,20:-20]).max())/1e4,4)} if t0 else {}));s=json.dumps(D,separators=(',',':'));open(path,'w').write(s);return len(s),D['max']
 def main():
     t0=time.time();now=dt.datetime.strptime(os.environ['NOW'],'%Y-%m-%dT%H:%M:%SZ') if os.environ.get('NOW') else dt.datetime.now(dt.timezone.utc).replace(tzinfo=None);os.environ['USRES']='3';made=now.strftime('%Y-%m-%dT%H:%M:%SZ');[os.remove(W+x) for x in('out/box.json','out/super.json','super.json','parent.raw') if os.path.exists(W+x)];CD=W+'dl';os.makedirs(CD,exist_ok=True);os.makedirs(W+'out',exist_ok=True)
@@ -176,19 +187,20 @@ def main():
     n,m=export(us,f,W+'storm.raw',T,made,o,W+'out/box.json');say('STRONGEST',json.dumps(m));go=False
     if os.path.exists(W+'parent.raw') and not f['stopped']:
         try:
-            j,i,q,x,wk=turning(W+'storm.raw',NB,z=us.fixed()['z']);go=q>=SUPMIN;say('%s %sturning storms between hour %d and %d: amount %.1f (needs %g), strongest %.0f'%('SUPER GO' if go else 'NO SUPER BOX','weakly ' if wk else '',*SUPT,q,SUPMIN,x));json.dump(dict(T=T,nb=NB,made=made,boxc=os.environ['BOXC'],dx=DXB,j=j,i=i,sum=q,peak=x,weak=wk,o=o),open(W+'super.json','w'))
+            j,i,q,x,wk=turning(W+'storm.raw',NB,z=us.fixed()['z'],en=unstable(D,T+SUPT[0],T+SUPT[1],us.LA,us.LO));go=q>=SUPMIN;say('%s %sturning storms between hour %d and %d: amount %.1f (needs %g), strongest %.0f'%('SUPER GO' if go else 'NO SUPER BOX','weakly ' if wk else '',*SUPT,q,SUPMIN,x));json.dump(dict(T=T,nb=NB,made=made,boxc=os.environ['BOXC'],dx=DXB,j=j,i=i,sum=q,peak=x,weak=wk,o=o),open(W+'super.json','w'))
         except Exception as e:say('NOTE no place for the super box:',repr(e)[:200])
     [os.remove(W+x) for x in('init.raw','storm.raw','lit.raw')+(() if go else ('parent.raw',)) if os.path.exists(W+x)];say('READY TO SAVE %.0f s'%(time.time()-t0),iso(T),'to +%d h, %d KB'%(HRS,n//1024),'stopped at %s'%f['stopped'] if f['stopped'] else '')
 # ---- the super storm box: cells of half a mile for two hours over the strongest turning that the storm box shows ----
 SUPT=(2,4);SUPDT=.25;SUPN=int(os.environ.get('SUPN','480'));SUPMIN=float(os.environ.get('SUPMIN','15'))
-def turning(raw,nb,t0=SUPT[0],t1=SUPT[1],z=None): # -> row, column of the strongest turning of that span, how much of it there is, its peak (m2/s2), and whether it is only weak turning: small, low storms under strong winds, which can bring surprise tornadoes too
+def turning(raw,nb,t0=SUPT[0],t1=SUPT[1],z=None,en=None): # -> row, column of the strongest turning of that span, how much of it there is, its peak (m2/s2), and whether it is only weak turning: small, low storms under strong winds, which can bring surprise tornadoes too
     from scipy.ndimage import gaussian_filter,uniform_filter,maximum_filter
     a=np.memmap(raw,'<f4','r').reshape(-1,1+8*nb*nb);top=np.zeros((2,nb,nb),np.float32)
     for x in a:
         if t0<x[0]<=t1+.01:
             f=x[1:].reshape(8,nb,nb);u=np.abs(f[3])
             for m,k in((0,(f[1]>=40)&(f[2]>=8)),(1,(f[1]>=35)&(f[2]>=1.5))):r=np.where(k,u,0);r[:16]=r[-16:]=0;r[:,:16]=r[:,-16:]=0;top[m]=np.maximum(top[m],r)
-    if z is not None: # wind that swirls over mountains is no storm: the weak kind counts little there (found on Dec 29, 2026, in Nevada)
+    if en is not None:top[1]*=np.clip(en,0,1) # wind that swirls over mountains is no storm: the weak kind counts only where the air has energy for storms. (Until 1 Jan 2027 it counted little over all rough ground, which hid the storms of the Californian coast: 36 instead of 55 % of the turning that the radar saw there fell into the super box)
+    elif z is not None:
         import cv2;q=np.asarray(z,np.float32);b=lambda a:cv2.blur(a,(21,21));top[1]*=1-np.clip((np.sqrt(np.maximum(b(q*q)-b(q)**2,0))-60)/90,0,1)
     n=SUPN//3;h=n//2+6
     for m,(lo,top_) in enumerate(((75,250),(5,30))):
@@ -209,7 +221,7 @@ def sup(): # after "run": reads what that one left behind
     os.environ.update(BOXC=K['boxc'],BOXN=str(nb),BOXDX=str(K['dx']));import us;zp=us.fixed()['z'];la,lo=float(us.LA[j,i]),float(us.LO[j,i]);tt=nest(W+'parent.raw',nb,j0,i0,zp,W+'nest.raw');os.remove(W+'parent.raw')
     os.environ.update(BOXN=str(SUPN),BOXDX=str(K['dx']/3),BOXSUB='%d,%d,%d'%(j0,i0,nb));sys.modules.pop('us');import us;assert abs(us.LA[SUPN//2+1,SUPN//2+1]-la)<.01 and abs(us.LO[SUPN//2+1,SUPN//2+1]-lo)<.01
     say('super box %d x %d cells of %.2f miles around %.1fN %.1fW, %s to %s'%(SUPN,SUPN,us.DX/1609.34,la,-lo,iso(T+tt[0]),iso(T+tt[-1])));E=world(days(),T) if not K.get('test') else K['test'];d=float(os.environ.get('DTS','6.6666667'))
-    env=dict(NH='1',CU='0',STORM=W+'super.raw',STOEV='300',LLV='1',COLS='4',NEST=W+'nest.raw');f=us.run(E,T,{},hours=SUPT[1],cache=CD,log=say,env=env,start=SUPT[0],nudge=False,radar=False,dt_=d)
+    env=dict(NH='1',CU='0',GV='1',STORM=W+'super.raw',STOEV='300',LLV='1',COLS='4',NEST=W+'nest.raw');f=us.run(E,T,{},hours=SUPT[1],cache=CD,log=say,env=env,start=SUPT[0],nudge=False,radar=False,dt_=d)
     n,m=export(us,f,W+'super.raw',T,made,dict(o,la=round(la,2),lo=round(lo,2),turn=round(K['peak']),weak=K.get('weak',False),amount=round(K['sum'],1)),W+'out/super.json',t0=SUPT[0]);say('STRONGEST',json.dumps(m));[os.remove(W+x) for x in('nest.raw','super.raw','super.json') if os.path.exists(W+x)];say('READY TO SAVE THE SUPER BOX %.0f s'%(time.time()-t0),iso(T+SUPT[0]),'to',iso(T+SUPT[1]),'%d KB'%(n//1024),'stopped at %s'%f['stopped'] if f['stopped'] else '')
 def writes(fn,sup=False): # fn: saved answer of db_list on the page's collection "us". Prints the files arguments for db_write_files: the pieces first, the record that names them last. On a quiet hour only that record. sup: the same for the super box
     U={}

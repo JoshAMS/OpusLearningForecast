@@ -25,13 +25,16 @@ class Memory:
         try: # the same lessons of this time of last year
             import almanac;s.alm=almanac.A(d.get('alm'));s.last=s.alm.old(dt.datetime.now(dt.timezone.utc))
         except Exception as e:s.alm=None;print('NOTE almanac not read:',repr(e)[:120])
+        if d and not d.get('blk'): # 1 Jan 2027: mountains inside a cell hold the wind back (core.c, gwave): what was learned about the pressure before belongs to the old model and counts half
+            for k,m in s.maps.items():
+                if k[0]=='p':m['n']=max(1,int(m['n']*.5))
         if d and (d.get('grid') or 0)>=1170<=oc.GID: # the 45-mile and the 32-mile version share layers and physics: lessons carry over, a little less trusted
             if d['grid']!=oc.GID:
                 for m in s.maps.values():m['n']=max(1,int(m['n']*.7))
         elif d and d.get('grid')!=oc.GID: # lessons learned on another version of the model count little until this one has made its own
             for m in s.maps.values():m['n']=min(m['n'],1)
             s.phys={'n':0,'gain':1.,'inc':None,'won':0,'lost':0}
-    def dump(s):return {'grid':oc.GID,'maps':s.maps,'rain':s.rain,'phys':s.phys,'days':s.days,'runs':s.runs,'gate':s.gate,**({'alm':s.alm.dump()} if s.alm else {})}
+    def dump(s):return {'grid':oc.GID,'blk':1,'maps':s.maps,'rain':s.rain,'phys':s.phys,'days':s.days,'runs':s.runs,'gate':s.gate,**({'alm':s.alm.dump()} if s.alm else {})}
     def shelf(s): # once a run: what is known now goes into the almanac
         if not s.alm:return
         try:s.shelf_()
