@@ -25,7 +25,7 @@ four=lambda a:a[...,:a.shape[-2]//4*4,:a.shape[-1]//4*4].reshape(a.shape[:-2]+(a
 class Rain:
     def __init__(s,m=None):
         m=m or {};s.p=m.get('p',[]);s.hm=np.array(m.get('hm',np.zeros((2,24))),float);s.ho=np.array(m.get('ho',np.zeros((2,24))),float);s.n=list(m.get('n',[0,0]));s.trust=float(m.get('trust',.6));s.e=list(m.get('e',[0,0,0]));s.done=m.get('done',{});s.ly=s.lym=None;s.z=s.mw=s.mb=None;s.mm=s.mo=None;s.mn=float(m.get('mn',0));s.mt=float(m.get('mt',.8));s.me=list(m.get('me',[0,0,0]))
-        s.rv=np.array(m.get('rv',np.zeros((len(RL),2,4))),float);s.rh=m.get('rh',0)
+        s.rv=np.array(m.get('rv',np.zeros((len(RL),2,4))),float);s.rh=m.get('rh',0);s.rq=m.get('rq') or {} # rq: the same hour by hour (leads 1, 3, 6), for the quick score of the page
         if m.get('ms'):s.mm,s.mo=[d2(m[k],m['ms']) for k in('mm','mo')]
     def table(s,g): # strengths ED -> factor
         if s.ly is not None and s.n[g]<30 and s.ly[0][g].sum()>60:k_=(30-s.n[g])/30;HM,HO=s.hm[g]+k_*s.ly[0][g],s.ho[g]+k_*s.ly[1][g] # the same weeks of last year, until this year has seen as much
@@ -100,9 +100,10 @@ class Rain:
             except Exception as e:log('NOTE HRRR of %d hours before not read: %s'%(l,repr(e)[:90]));continue
             k=w&(h>=0)
             if k.sum()<200:continue
-            fo=f(o);n+=1
-            for i,q in enumerate((x,h)):fq=f(q);s.rv[j,i]=s.rv[j,i]*.99+[np.abs(q-o)[k].mean(),((fq-fo)**2)[k].sum(),(fq**2+fo**2)[k].sum(),1]
-        s.rh=int(T);return 'HRRR SCORE %d leads new; Rapid against HRRR, miss in mm and match (1 is perfect): '%n+', '.join('%d h %.3f/%.3f %.2f/%.2f'%(l,*[s.rv[j,i,0]/s.rv[j,i,3] for i in(0,1)],*[1-s.rv[j,i,1]/max(s.rv[j,i,2],1e-9) for i in(0,1)]) for j,l in enumerate(RL) if s.rv[j,0,3]>0)
+            fo=f(o);n+=1;Z=[]
+            for i,q in enumerate((x,h)):fq=f(q);z=[np.abs(q-o)[k].mean(),float(((fq-fo)**2)[k].sum()),float((fq**2+fo**2)[k].sum()),1];s.rv[j,i]=s.rv[j,i]*.99+z;Z+=z[1:3]
+            if l<=6:s.rq[str(int(T))]=[round(a+b,3) for a,b in zip(s.rq.get(str(int(T)),[0]*4),Z)]
+        s.rq={h:v for h,v in s.rq.items() if int(h)>T-64};s.rh=int(T);return 'HRRR SCORE %d leads new; Rapid against HRRR, miss in mm and match (1 is perfect): '%n+', '.join('%d h %.3f/%.3f %.2f/%.2f'%(l,*[s.rv[j,i,0]/s.rv[j,i,3] for i in(0,1)],*[1-s.rv[j,i,1]/max(s.rv[j,i,2],1e-9) for i in(0,1)]) for j,l in enumerate(RL) if s.rv[j,0,3]>0)
     def add(s,T,rain): # rain: [hour from the start, row, column] sums since the start, before any correction
         n=min(len(rain)-1,MAXL);B=np.stack([np.maximum(blocks(rain[i+1]-rain[i]),0) for i in range(n)]);t=[s.factor(1),s.factor(6)];P=s.places();s.p=[p for p in s.p if p['t']!=T and p['t']>=T-MAXL-1]+[{'t':int(T),'s':list(B.shape),'b':base64.b64encode(lzma.compress(z_(B).tobytes(),preset=9)).decode(),'f':[None if x is None else [round(float(v),3) for v in x] for x in t],**({} if P is None else {'pf':base64.b64encode(lzma.compress(np.rint(P*250).astype(np.uint8).tobytes(),preset=9)).decode()})}]
     def apply(s,rain): # -> the same sums with amounts as learned; the strength is that of the blocks around, so that the pattern inside them stays
@@ -113,4 +114,4 @@ class Rain:
             if P is not None:x=x*P[LM(i)]
             o[i]=o[i-1]+x
         return o
-    def out(s):return {'p':s.p[-13:],'hm':np.round(s.hm,1).tolist(),'ho':np.round(s.ho,1).tolist(),'n':s.n,'trust':round(s.trust,2),'e':s.e,'done':s.done,'rv':np.round(s.rv,4).tolist(),'rh':s.rh,**({} if s.mm is None else {'mm':e2(s.mm),'mo':e2(s.mo),'ms':list(s.mm.shape),'mn':s.mn,'mt':round(s.mt,2),'me':s.me})}
+    def out(s):return {'p':s.p[-13:],'hm':np.round(s.hm,1).tolist(),'ho':np.round(s.ho,1).tolist(),'n':s.n,'trust':round(s.trust,2),'e':s.e,'done':s.done,'rv':np.round(s.rv,4).tolist(),'rh':s.rh,'rq':s.rq,**({} if s.mm is None else {'mm':e2(s.mm),'mo':e2(s.mo),'ms':list(s.mm.shape),'mn':s.mn,'mt':round(s.mt,2),'me':s.me})}

@@ -95,7 +95,7 @@ lc=lambda l:0 if l<=3 else 1 if l<=12 else 2
 b16=lambda a:base64.b64encode(np.asarray(a).tobytes()).decode();u16=lambda s,t,sh:np.frombuffer(base64.b64decode(s),t).reshape(sh)
 class Learn:
     def __init__(s,m,L=LEADS):
-        s.L=L;s.les=m.get('les') or {};s.g=np.array(m.get('g',[.5]*3));s.gs=m.get('gs') or [[0,0,0]]*3;s.rev=m.get('rev') or [];n=(3,3,8)+RN;s.pend=m.get('pend',[]);s.m=u16(m['m'],np.int16,n)/500. if 'm' in m else np.zeros(n);s.n=u16(m['n'],np.uint8,n).astype(float) if 'n' in m else np.zeros(n);s.trust=np.array(m.get('trust',[.7]*3));s.score=m.get('score',{});s.since=m.get('since');s.checks=m.get('checks',0)
+        s.L=L;s.les=m.get('les') or {};s.g=np.array(m.get('g',[.5]*3));s.gs=m.get('gs') or [[0,0,0]]*3;s.rev=m.get('rev') or [];n=(3,3,8)+RN;s.pend=m.get('pend',[]);s.m=u16(m['m'],np.int16,n)/500. if 'm' in m else np.zeros(n);s.n=u16(m['n'],np.uint8,n).astype(float) if 'n' in m else np.zeros(n);s.trust=np.array(m.get('trust',[.7]*3));s.score=m.get('score',{});s.qk=m.get('qk') or {};s.since=m.get('since');s.checks=m.get('checks',0)
         s.wv=2
         if 'm' in m and m.get('wv')!=2:s.m[2]*=.3;s.n[2]=np.minimum(s.n[2],3) # these belong to the wind near the ground as it was worked out before 29 Dec 2026
         try:import almanac;s.alm=almanac.A(m.get('alm')) # the same lessons of the same time of last year
@@ -158,7 +158,7 @@ class Learn:
             if n>3:s.g[v]=np.clip(s.g[v]+(.1 if b<a else -.15),0,1)
         s.pend=keep;s.checks+=len(up);return 'LEARN places and hours corrected %d; typical miss without and with what was learned: %s'%(int((s.n>1).sum()),'; '.join(out) or 'not enough yet')
     def add(s,T,la,lo,F,C,**o):s.pend=[p for p in s.pend if p['t0']!=T]+[{'t0':int(T),'wv':2,'la':b16(np.rint(la*100).astype(np.int16)),'lo':b16(np.rint(np.clip(lo,-327,327)*100).astype(np.int16)),'f':b16(np.clip(np.rint(np.nan_to_num(F,nan=-300)*50),-32000,32000).astype(np.int16)),'c':b16(np.clip(np.rint(C*40),-127,127).astype(np.int8)),**o}]
-    def out(s):return {'pend':s.pend[-26:],'m':b16(np.clip(np.rint(s.m*500),-32000,32000).astype(np.int16)),'n':b16(np.clip(np.rint(s.n),0,255).astype(np.uint8)),'wv':s.wv,'trust':[round(float(t),2) for t in s.trust],'score':s.score,'checks':s.checks,'since':s.since,'les':s.les,'g':[round(float(x),2) for x in s.g],'gs':s.gs,**({'rev':s.rev} if s.rev else {}),**({'rain':s.rain.out()} if s.rain else {}),**({'alm':s.alm.dump()} if s.alm else {})}
+    def out(s):return {'pend':s.pend[-26:],'m':b16(np.clip(np.rint(s.m*500),-32000,32000).astype(np.int16)),'n':b16(np.clip(np.rint(s.n),0,255).astype(np.uint8)),'wv':s.wv,'trust':[round(float(t),2) for t in s.trust],'score':s.score,'qk':s.qk,'checks':s.checks,'since':s.since,'les':s.les,'g':[round(float(x),2) for x in s.g],'gs':s.gs,**({'rev':s.rev} if s.rev else {}),**({'rain':s.rain.out()} if s.rain else {}),**({'alm':s.alm.dump()} if s.alm else {})}
     def lesson(s,T,names): # what the world run has learned about the ground, the snow and calm nights: tried in every other hour; the hours with and without it judge it against each other -> use it now?
         L=s.les;D=[]
         for k,e in L.get('e',{}).items():
@@ -479,6 +479,18 @@ def main():
         except Exception as e:say('NOTE rain amounts not compared:',repr(e)[:160])
         try:say(mem.rain.rival(TM if TM<T else T,lambda h:rr.mrms(H0+dt.timedelta(hours=float(h)),(us.LA,us.LO),(us.NY,us.NX),CD+'/st4',.5),us.LA,us.LO,say))
         except Exception as e:say('NOTE HRRR not scored:',repr(e)[:160])
+    try: # the quick score for the page: the last hours against those of the day before, with HRRR as the yardstick
+        import quick
+        if os.path.exists(W+'quick0.json'): # hours from before this score was there
+            q0=json.load(open(W+'quick0.json')).get(A) or {};mem.qk={**{h:v for h,v in (q0.get('qk') or {}).items() if int(h)>T-60},**mem.qk}
+            if mem.rain:mem.rain.rq={**{h:v for h,v in (q0.get('rq') or {}).items() if int(h)>T-60},**mem.rain.rq}
+        PD={p['t0']:p for p in pend_}
+        def fc(t,l):
+            p=PD.get(t)
+            if p is None or l not in mem.L:return None
+            n=len(u16(p['la'],np.int16,(-1,)));i=mem.L.index(l);x=u16(p['f'],np.int16,(len(mem.L),3,n))[i]/50.+u16(p['c'],np.int8,(len(mem.L),3,n))[i]/40.;return u16(p['la'],np.int16,(n,))/100.,u16(p['lo'],np.int16,(n,))/100.,x[0],x[1]
+        if not os.environ.get('NORAINL'):say(quick.add(mem.qk,fc,MT,T,say))
+    except Exception as e:say('NOTE no quick score:',repr(e)[:160])
     try:
         rv=review(pend_,MT[T],T,mem) if T in MT else None # without reports there is nothing to look back on
         if rv:mem.rev=(mem.rev+[rv])[-24:];say('REVIEW',json.dumps(rv))
@@ -692,10 +704,10 @@ def writes(fn,q=''): # q='2': the way to 48 hours. fn: saved answer of db_list o
     tf=W+'out/rh_%s%s.json'%(A,q);tried=json.load(open(tf)) if os.path.exists(tf) else [];rid='R%s%s_%d'%(A,q,int(time.time()));json.dump(tried+[[rid,len(P)]],open(tf,'w'))
     for i,p in enumerate(P):n='%s_%d'%(rid,i);json.dump({'made':D['made'],'i':i,'s':p},open(W+'out/rh_'+n+'.json','w'));X.append({'op':'set','path':'arch/'+n,'file_path':W+'out/rh_'+n+'.json'})
     for i in range(0,len(X),4):print('CALL',i//4+1,json.dumps(X[i:i+4]))
-    try:x=json.load(open(W+'out/rmem_%s.json'%A))['rain'];hr=x['rv'] if x.get('rh') and not q else None # the rain scores of Rapid and HRRR, for the page
-    except Exception:hr=None
+    try:x=json.load(open(W+'out/rmem_%s.json'%A))['rain'];hr=x['rv'] if x.get('rh') and not q else None;import quick;y=json.load(open(W+'out/rmem_%s.json'%A));qk=quick.page(y.get('qk') or {},x.get('rq') or {},max([int(h) for h in [*(y.get('qk') or {}),*(x.get('rq') or {})]] or [0])) if not q else None # the rain scores of Rapid and HRRR, for the page
+    except Exception:hr=qk=None
     H=[h for h in old.get('hist') or [] if h.get('id') and h['id']!=rid];again=[h for h in H if h['t0']==D['t0']];H=[{'id':rid,'t0':D['t0'],'made':D['made'],'parts':len(P),**({'to':24+int(D['n'])} if q else {})}]+[h for h in H if h['t0']!=D['t0']];H.sort(key=lambda h:h['t0'],reverse=True);K=HKEEP2 if q else HKEEP
-    json.dump({'area':A,'t0':D['t0'],'made':D['made'],'done':dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'parts':len(P),'id':rid,'hist':H[:K],**({'hr':hr} if hr else {})},open(W+'out/rmeta%s_%s.json'%(q,A),'w'));print('LAST CALL',json.dumps([o('rmeta%s_%s'%(q,A),'rmeta%s_%s.json'%(q,A))]))
+    json.dump({'area':A,'t0':D['t0'],'made':D['made'],'done':dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'parts':len(P),'id':rid,'hist':H[:K],**({'hr':hr} if hr else {}),**({'qk':qk} if qk else {})},open(W+'out/rmeta%s_%s.json'%(q,A),'w'));print('LAST CALL',json.dumps([o('rmeta%s_%s'%(q,A),'rmeta%s_%s.json'%(q,A))]))
     known={h['id'] for h in H}
     for id_,n in [(h['id'],h['parts']) for h in H[K:]+again]+[(a_,n_) for a_,n_ in tried if a_ not in known]:print('THEN',json.dumps([{'op':'delete','path':'arch/%s_%d'%(id_,i),'ifVersion':1} for i in range(n)]))
 if __name__=='__main__':
