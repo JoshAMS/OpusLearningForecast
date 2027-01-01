@@ -85,12 +85,12 @@ def fetch(t0,t1,cache,log=print): # the soundings taken between two times: {'a':
                         continue
                 x=np.load(f);(A if kind=='a' else Q).append(x);got.append(kind+t.strftime('%H'));break
     E=[]
-    if os.environ.get('ATMS'): # switched off: tested on one map (30 Dec 18 UTC), where it read the map worse; its offsets need several days of readings first
+    if os.environ.get('ATMS')!='off': # read every time since 1 Jan 2027, but only to learn what its instruments read too high or too low (add()); used with ATMS=1. Tested on one map (30 Dec 18 UTC) it read the map worse: its offsets need several days of readings first
         for c in range(int(t0+3)//6*6,int(t1+3)//6*6+1,6):
             for src in('gdas','gfs'):
                 t=H0+dt.timedelta(hours=c);f='%s/t_%s_%s.npy'%(cache,src,t.strftime('%Y%m%d%H'))
                 if not os.path.exists(f):
-                    try:np.save(f,atms(few(NOM+'%s.%s/%s.t%02dz.atms.tm00.bufr_d'%(src,t.strftime('%Y%m%d'),src,t.hour),float(os.environ.get('ATMS_SHARE','.4')))))
+                    try:np.save(f,atms(few(NOM+'%s.%s/%s.t%02dz.atms.tm00.bufr_d'%(src,t.strftime('%Y%m%d'),src,t.hour),float(os.environ.get('ATMS_SHARE','.4' if os.environ.get('ATMS')=='1' else '.2')))))
                     except Exception as e:
                         if src=='gfs':log('no ATMS for %s: %s'%(t.strftime('%d %Hz'),repr(e)[:60]))
                         continue
@@ -106,7 +106,7 @@ def fetch(t0,t1,cache,log=print): # the soundings taken between two times: {'a':
 def _wt(): # share of each analysis layer in what a channel sees
     import json;return json.load(open(W+'amsu.json'))
 def add(o,bg,oc,at,LV,t,S,bias,wide=1.): # o: the list of reports of oi.py. Every sounding becomes a statement about the thickness of the layers it sees. Returns text
-    LP=np.log(LV);NL=len(LV);G=9.80665;R=287.04;msg=[];eye=np.eye(NL);J=_wt();lev=np.array(J['lev'],float);TL=np.stack([oc.onp(bg['T'],bg['lnps'],p,True) for p in lev])
+    LP=np.log(LV);NL=len(LV);G=9.80665;R=287.04;msg=[];AT=[];eye=np.eye(NL);J=_wt();lev=np.array(J['lev'],float);TL=np.stack([oc.onp(bg['T'],bg['lnps'],p,True) for p in lev])
     lay=(eye[1:]-eye[:-1])*(G/R)/(LP[:-1]-LP[1:])[:,None];mid=(LP[1:]+LP[:-1])/2 # layer mean temperature from heights
     if 'top' not in bias:[bias.pop(k) for k in list(bias) if k.split('_')[1] in('9','10','11')];bias['top']=1 # learned while the layers above 30 hPa could not be corrected
     if 'v3' not in bias: # until 30 Dec 2026 a cold model was taken for a drift of the instruments: 0.7 K had piled up, and the satellites cooled the air above 6 km all over the world. The offsets of the training were right within 0.2 K
@@ -142,6 +142,8 @@ def add(o,bg,oc,at,LV,t,S,bias,wide=1.): # o: the list of reports of oi.py. Ever
                             if x_==x_:bias[z]=round(float(x_ if z not in bias else .8*bias[z]+.2*x_),3)
                         d=d-np.where(sa==s,np.array([0.]+[bias.get('s%d_%d_%d'%(s,c,i),0.) for i in range(1,31)])[sp_],0)
                 b=r0-d;ok=np.isfinite(d)&(y>150)&(y<300)&(sea|(c>6))&(np.abs(d)<lim*1.8*wide)
+                if os.environ.get('ATMS')!='1':
+                    q_=ok&(sa>200)&(np.abs(d)<lim*1.8);ok&=sa<200;AT.append('%d %d %.2f/%.2fK'%(c,q_.sum(),np.sqrt(np.mean(d[q_]**2)),np.sqrt(np.mean(d[ok]**2)))) if q_.sum()>200 else None # only learning: how far its readings are off beside those of AMSU-A
                 if c==6:ok&=at(np.exp(bg['lnps']),la,lo)>8e4
                 if ok.sum()<200:continue
                 for s in np.unique(sa[ok&(sa<200)]): # the instruments drift slowly: a little of what is left over is learned each time, never much, for it may be the model that is off
@@ -158,6 +160,7 @@ def add(o,bg,oc,at,LV,t,S,bias,wide=1.): # o: the list of reports of oi.py. Ever
                     else:f=np.clip((p-mid[k-1])/(mid[k]-mid[k-1]),0,1);M[a,k-1]=1-f;M[a,k]=f
                 WL=w1@M;V=WL@lay;in_=WL.sum(1)/np.maximum(w1.sum(1),.1);k=in_>.6;e=err*np.sqrt(1+3/np.minimum(cnt,9))+(4. if c>9 else 1.2)*(1-in_) # part of what the highest channels see lies above our levels, where the model is rough
                 o.add(la1[k],lo1[k],0,V[k],d1[k],e[k],2.5);msg.append('ch%d %d %.2fK'%(c,k.sum(),np.sqrt(np.mean(d1[k]**2))))
+    if AT:msg.append('| ATMS, learning only: '+' '.join(AT))
     tab=S.get('r')
     if tab is not None:
         x=tab[np.abs(tab[:,0]-t)<=1.5]
