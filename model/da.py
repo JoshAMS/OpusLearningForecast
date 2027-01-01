@@ -11,7 +11,7 @@ def fixqnh(st,P): # QNH at a high field -> station pressure -> sea-level pressur
     return o
 # mean surface pressure the whole air mass must have: 985.5 mb over the true ground (Trenberth and Smith 2005), moved to the model's smoother ground
 def massref(): # 985.5 mb goes with a mean surface height of 237.2 m; this ground is a little lower, so it carries a little more air
-    return 985.5+(237.2-(S['zs']/G*CO).sum()/CO.sum())*.1
+    return 985.5+(237.2-(S['zs']/G*CO).sum()/CO.sum())*.035 # was .1, which gave 986.03 mb: 0.35 mb more air than there is, seen as too high pressure all over the globe (the weight of the air does not depend on how smooth the ground is drawn)
 MASS=massref()
 def weight(P,km=900):
     P=np.asarray(P,float);v=lambda la,lo:np.stack([np.cos(np.radians(la))*np.cos(np.radians(lo)),np.cos(np.radians(la))*np.sin(np.radians(lo)),np.sin(np.radians(la))],-1);D2=2*(1-v(LA,LO).reshape(-1,3)@v(P[:,0],P[:,1]).T)*6371**2;w=np.exp(-D2/km**2).sum(1).reshape(LA.shape);return w/(w+.25)
