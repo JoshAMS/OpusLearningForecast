@@ -21,7 +21,7 @@ def cells(v,grid,shape,known): # means over the model's cells; v already without
 def look(t,grid,shape,cache,rate=True): # one moment: rain rate, echo strength (dBZ), top (km), seen
     Z=pic('MergedReflectivityQCComposite',t,cache);Q=pic('RadarQualityIndex',t,cache,8);T=pic('EchoTop_18',t,cache);kn=(Z>-900)&(Q>=.3)
     z,ok=cells(np.where(Z>-30,10**(Z/10),0),grid,shape,kn);has=T>0;top,_=cells(np.where(has,T,0),grid,shape,kn);sh,_=cells(has*1.,grid,shape,kn);r=None
-    if rate:R=pic('PrecipRate',t,cache);r,k2=cells(np.maximum(R,0),grid,shape,(R>=0)&(Q>=.3));r=np.where(k2,r,-1)
+    if rate:R=pic('PrecipRate',t,cache);r,k2=cells(np.maximum(R,0),grid,shape,(R>=0)&(Q>=.3));r=np.where(k2,r*rr.RATE.get(tuple(shape),1),-1) # as the gauges of the last hours say
     return dict(r=r,z=np.where(ok,10*np.log10(np.maximum(z,1e-2)),-99).astype(np.float32),top=np.where(sh>.02,top/np.maximum(sh,.02),0).astype(np.float32),ok=ok)
 def kinds(P): # share of the pictures with an echo aloft, and without any echo near
     a=np.mean([np.clip((p['z']-4)/11,0,1)*p['ok'] for p in P],0);c=np.mean([(maximum_filter(p['z'],3)<2)&p['ok'] for p in P],0);n=sum((p['top']>0)*1. for p in P);top=sum(p['top'] for p in P)/np.maximum(n,1);e=np.mean([np.minimum((10**(np.minimum(p['z'],40)/10)/200)**.625,4)*(p['z']>5)*p['ok'] for p in P],0);return a.astype(np.float32),c.astype(np.float32),top.astype(np.float32),e.astype(np.float32) # last: how much falls up there, mm an hour

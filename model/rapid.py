@@ -499,9 +499,9 @@ def main():
         if mem.mos:say(mem.mos.update(MT,T))
     except Exception as e:mem.mos=mem.mosm=None;say('NOTE lessons at the stations not used, they begin anew in an hour:',repr(e)[:160])
     if mem.rain and not os.environ.get('NORAINL'):
-        try:import radar as rr;mem.rain.ground(us.fixed()['z']);say(mem.rain.check(T,lambda h:rr.mrms(H0+dt.timedelta(hours=float(h)),(us.LA,us.LO),(us.NY,us.NX),CD+'/st4',.5)))
+        try:import radar as rr;mem.rain.ground(us.fixed()['z']);kn_=lambda h:(lambda K_:K_[int(h)] if int(h) in K_ else rr.mrms(H0+dt.timedelta(hours=float(h)),(us.LA,us.LO),(us.NY,us.NX),CD+'/st4',.5))(rr.known(T,(us.LA,us.LO),(us.NY,us.NX),CD+'/st4',good=.5,log=say));say(mem.rain.check(T,kn_))
         except Exception as e:say('NOTE rain amounts not compared:',repr(e)[:160])
-        try:say(mem.rain.rival(TM if TM<T else T,lambda h:rr.mrms(H0+dt.timedelta(hours=float(h)),(us.LA,us.LO),(us.NY,us.NX),CD+'/st4',.5),us.LA,us.LO,say))
+        try:say(mem.rain.rival(TM if TM<T else T,kn_,us.LA,us.LO,say))
         except Exception as e:say('NOTE HRRR not scored:',repr(e)[:160])
     try: # the quick score for the page: the last hours against those of the day before, with HRRR as the yardstick
         import quick
@@ -585,6 +585,12 @@ def main():
     if mem.rain and not os.environ.get('NORAINL'):
         try:mem.rain.add(T,ff['rain']);q=mem.rain.apply(ff['rain']);say('rain of the first 12 hours %.2f mm, with learned amounts %.2f'%(ff['rain'][min(12,nh-1)].mean(),q[min(12,nh-1)].mean()));d0_=np.diff(ff['rain'],axis=0);x_=np.where(d0_>.02,np.clip(np.diff(q,axis=0)/np.maximum(d0_,.02),.3,1.6),1);f['snow'][k0+1:]=f['snow'][k0]+np.cumsum(np.maximum(np.diff(f['snow'][k0:],axis=0),0)*x_,0) if 'snow' in f else 0;ff['rain']=q;f['rain'][k0:]=f['rain'][k0]+q
         except Exception as e:say('NOTE learned rain amounts not used:',repr(e)[:160])
+    if not os.environ.get('NOCARRY'): # what was measured in the last hours goes on into the first hours of the forecast
+        try:
+            import raincast,radar as rr;R_=rr.known(T,(us.LA,us.LO),(us.NY,us.NX),CD+'/st4');q,s_=raincast.blend(ff['rain'],R_,T,f['snow'][k0:] if 'snow' in f else None,ff['T2'],say);ff['rain']=q;f['rain'][k0:]=f['rain'][k0]+q
+            if s_ is not None:f['snow'][k0:]=s_
+            if mem.rain and not os.environ.get('NORAINL'):mem.rain.said(T,q)
+        except Exception as e:say('NOTE measured rain not carried on:',repr(e)[:160])
     own=seam(us)>.5;m=MT[TM];y,x=us.ll2ij(m[:,0],m[:,1]);k=(x>12)&(x<us.NX-13)&(y>12)&(y<us.NY-13)&np.isfinite(m[:,3])&np.isfinite(m[:,2]);k[k]&=own[np.rint(y[k]).astype(int),np.rint(x[k]).astype(int)];m,x,y=m[k],x[k],y[k]
     allm=(m,x,y);mc=None
     try: # what was learned at every station: the correction of each hour at the stations and on the maps

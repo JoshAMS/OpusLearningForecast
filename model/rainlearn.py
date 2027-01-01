@@ -96,6 +96,7 @@ class Rain:
             if p.get('f') and p['f'][LG(l)]:
                 y=x*np.interp(np.log(np.maximum(x,.05)),np.log(ED),p['f'][LG(l)]);x=y if s.mb is None else y*(1-s.mb)+x*s.mb
             if p.get('pf'):x=x*(np.frombuffer(lzma.decompress(base64.b64decode(p['pf'])),np.uint8).reshape((3,)+x.shape)[LM(l)]/250.)
+            if p.get('x'):x=x_(np.frombuffer(lzma.decompress(base64.b64decode(p['x'])),np.uint8).reshape((-1,)+tuple(p['s'][1:])))[RL.index(l)]
             try:h=hrrr(T-l,l,la,lo);h=blocks(h,h>=0)
             except Exception as e:log('NOTE HRRR of %d hours before not read: %s'%(l,repr(e)[:90]));continue
             k=w&(h>=0)
@@ -106,6 +107,9 @@ class Rain:
         s.rq={h:v for h,v in s.rq.items() if int(h)>T-64};s.rh=int(T);return 'HRRR SCORE %d leads new; Rapid against HRRR, miss in mm and match (1 is perfect): '%n+', '.join('%d h %.3f/%.3f %.2f/%.2f'%(l,*[s.rv[j,i,0]/s.rv[j,i,3] for i in(0,1)],*[1-s.rv[j,i,1]/max(s.rv[j,i,2],1e-9) for i in(0,1)]) for j,l in enumerate(RL) if s.rv[j,0,3]>0)
     def add(s,T,rain): # rain: [hour from the start, row, column] sums since the start, before any correction
         n=min(len(rain)-1,MAXL);B=np.stack([np.maximum(blocks(rain[i+1]-rain[i]),0) for i in range(n)]);t=[s.factor(1),s.factor(6)];P=s.places();s.p=[p for p in s.p if p['t']!=T and p['t']>=T-MAXL-1]+[{'t':int(T),'s':list(B.shape),'b':base64.b64encode(lzma.compress(z_(B).tobytes(),preset=9)).decode(),'f':[None if x is None else [round(float(v),3) for v in x] for x in t],**({} if P is None else {'pf':base64.b64encode(lzma.compress(np.rint(P*250).astype(np.uint8).tobytes(),preset=9)).decode()})}]
+    def said(s,T,rain): # the rain as it went out, with what was measured carried on: for the score against HRRR only, the lessons go on looking at the run itself
+        for p in s.p:
+            if p['t']==T:n=p['s'][0];p['x']=base64.b64encode(lzma.compress(z_(np.stack([np.maximum(blocks(rain[i+1]-rain[i]),0) for i in range(n)])[[l-1 for l in RL if l<=n]]).tobytes(),preset=9)).decode()
     def apply(s,rain): # -> the same sums with amounts as learned; the strength is that of the blocks around, so that the pattern inside them stays
         import cv2;o=np.zeros_like(rain);P=s.places();H,W=rain.shape[1:];P=None if P is None else [cv2.resize(x.astype(np.float32),(x.shape[1]*K,x.shape[0]*K),interpolation=cv2.INTER_LINEAR) for x in P];P=None if P is None else [np.pad(x,((0,H-x.shape[0]),(0,W-x.shape[1])),mode='edge') for x in P];flat=1. if s.mw is None else 1-s.mw
         for i in range(1,len(rain)):
