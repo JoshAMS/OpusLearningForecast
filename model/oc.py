@@ -8,7 +8,7 @@ GRIDS[255]=(768,384,GRIDS[170][2],10/3,'statics255.b64') # 32 miles
 OLDL={15:GRIDS[85][2],24:GRIDS[170][2]} # layers of states from the older model
 SH40=[0, 0.004, 0.01, 0.018, 0.028, 0.04, 0.054, 0.07, 0.088, 0.108, 0.13, 0.154, 0.18, 0.208, 0.238, 0.27, 0.304, 0.34, 0.378, 0.418, 0.46, 0.503, 0.547, 0.591, 0.635, 0.678, 0.719, 0.758, 0.795, 0.829, 0.86, 0.888, 0.913, 0.933, 0.949, 0.962, 0.973, 0.9815, 0.9885, 0.9945, 1]
 if os.environ.get('OLD','0')!='1':GRIDS={85:(256,128,SH40,15,'st85.b64'),170:(512,256,SH40,12,'st170.b64'),255:(768,384,SH40,10,'st255.b64'),511:(1536,768,SH40,7.5,'st511.b64')}
-NLON,NLAT,SH,DT,_f=GRIDS[RES];DT=float(os.environ.get('DTM',DT));GID=RES+1000;SH=np.array(SH,float);L=len(SH)-1;DS=np.diff(SH);SF=(SH[1:]+SH[:-1])/2;CORE=os.environ.get('CORE') or W+'core%d'%RES
+NLON,NLAT,SH,DT,_f=GRIDS[RES];DT=float(os.environ.get('DTM',DT));GID=RES+1000;SH=np.array(SH,float);L=len(SH)-1;DS=np.diff(SH);SF=(SH[1:]+SH[:-1])/2;SFH=np.append(SF[0],SH[2:]*np.exp(SH[1:-1]/DS[1:]*np.log(SH[2:]/SH[1:-1])-1)) if not os.environ.get('OLDZ') else SF;CORE=os.environ.get('CORE') or W+'core%d'%RES
 if not os.path.exists(CORE):subprocess.run(['gcc','-w','-O3',*(['-march=native','-mprefer-vector-width=512'] if os.uname().machine=='x86_64' else ['-mcpu=native','-fsigned-char']),'-ffast-math','-fopenmp','-DNT=%d'%RES,'-DNLON=%d'%NLON,'-DNLAT=%d'%NLAT,'-DL=%d'%L,W+'core.c','-o',CORE+'.%d'%os.getpid(),'-lm'],check=True);os.replace(CORE+'.%d'%os.getpid(),CORE)
 def gauss(n):x=np.polynomial.legendre.leggauss(n)[0];return np.degrees(np.arcsin(x))[::-1] # Gaussian latitudes, north first
 LAT=gauss(NLAT);LON=np.arange(NLON)*360/NLON
@@ -160,8 +160,9 @@ def phi(st): # height (times g) on full levels
     return o
 def onp(X,lnps,p,T=False): # to a pressure level (hPa)
     x=np.log(SF)[:,None,None]+lnps[None];t=np.log(p*100.);k=np.clip((x<t).sum(0),1,L-1);a=np.take_along_axis(x,k[None]-1,0)[0];b=np.take_along_axis(x,k[None],0)[0];f=(t-a)/(b-a);h=1+.0217/(b-a) if T else 1;f=np.clip(f,-.5,h);return np.take_along_axis(X,k[None]-1,0)[0]*(1-f)+np.take_along_axis(X,k[None],0)[0]*f
-def zp(st,p,ph=None): # height of a pressure level in metres
-    ph=phi(st) if ph is None else ph;x=np.log(SF)[:,None,None]+st['lnps'][None];t=np.log(p*100.);k=np.clip((x<t).sum(0),1,L-1);a=np.take_along_axis(x,k[None]-1,0)[0];b=np.take_along_axis(x,k[None],0)[0];f=(t-a)/(b-a);return(np.take_along_axis(ph,k[None]-1,0)[0]*(1-f)+np.take_along_axis(ph,k[None],0)[0]*f)/G
+def zp(st,p,ph=None): # height of a pressure level in metres. phi() gives the height where the pressure is SFH, a little less than in the middle of the layer: .07 % at 250 hPa (5 m), 1.4 % at 14 hPa (90 m)
+    ph=phi(st) if ph is None else ph;x=np.log(SFH)[:,None,None]+st['lnps'][None];t=np.log(p*100.);k=np.clip((x<t).sum(0),1,L-1);a=np.take_along_axis(x,k[None]-1,0)[0];b=np.take_along_axis(x,k[None],0)[0];f=(t-a)/(b-a);T=st['T'];c=.5*R*np.clip(f,0,1)*(1-np.clip(f,0,1))*(b-a)*(np.take_along_axis(T,k[None],0)[0]-np.take_along_axis(T,k[None]-1,0)[0]) if not os.environ.get('OLDZ') else 0 # the air gets warmer downward inside the layer: a straight line between two heights runs 2 to 3 m too low
+    return(np.take_along_axis(ph,k[None]-1,0)[0]*(1-f)+np.take_along_axis(ph,k[None],0)[0]*f+c)/G
 def slp(st): # sea-level pressure; under high ground the column is given a temperature close to that at the ground, as weather services do
     z=S['zs']/G;T=level(st['T'],.90)*(1/.90)**(R*.0065/G);T=T*.25+.75*(st['t2'] if 't2' in st else level(st['T'],.98)*(1/.98)**(R*.0065/G)) if RES>85 else T;T=np.where(T>290.5,(T+290.5)/2,T);return np.exp(st['lnps'])/100*(1+.0065*z/T)**(G/R/.0065)
 def geo(ph): # balanced wind for a height field, fading out near the equator
