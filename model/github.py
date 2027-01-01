@@ -25,7 +25,10 @@ def one(name,to,branch=BR): # one file of the branch with the runs, or of anothe
 def put(name,file,branch): # one file on a branch of its own, one commit that is replaced
     start();b=git('hash-object','-w','--no-filters',os.path.abspath(file));t=git('mktree',inp='100644 blob %s\t%s\n'%(b,name));c=git('commit-tree',t,'-m',name+' '+dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%d %H:%M UTC'));git('push','-q','--force','origin','%s:refs/heads/%s'%(c,branch));return c
 def git(*a,inp=None,t=600,env=None):
-    r=subprocess.run(['git','-C',G,*a],input=inp,capture_output=True,text=True,timeout=t,env={**os.environ,'GIT_TERMINAL_PROMPT':'0',**(env or {})})
+    for i in range(3): # no clean-up by git itself in the background: it rewrote .git/shallow while a fetch was reading it (1 Jan 2027). A fetch is tried again
+        r=subprocess.run(['git','-c','gc.auto=0','-c','maintenance.auto=false','-C',G,*a],input=inp,capture_output=True,text=True,timeout=t,env={**os.environ,'GIT_TERMINAL_PROMPT':'0',**(env or {})})
+        if not r.returncode or a[0]!='fetch':break
+        if i<2:time.sleep(3)
     if r.returncode:raise RuntimeError('git %s: %s'%(a[0],r.stderr.strip()[-300:]))
     return r.stdout.strip()
 RDAYS=3 # OLF-Rapid's maps stay here this long, the hourly runs and the 48-hour ones; on the page of the artifact only the last twelve hours, there is no room for more
