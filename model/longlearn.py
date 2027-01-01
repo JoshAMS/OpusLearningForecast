@@ -46,12 +46,33 @@ def measured(P,S,s): # adds the new 3-hourly reports and radar pictures to the d
             a=un(R[3],np.uint8);a=np.stack([a>>4,a&15],1).ravel()[:R[1]*R[2]].reshape(R[2],R[1]).astype(float);r=np.where(a>0,.05*np.exp((a-1)/14*np.log(400)),0);v=P.at(r,R[0]);got.add(h);d0=np.floor((h+loc)/24).astype(int)
             for e in np.unique(d0[us]):
                 m=us&(d0==e);x=D(e);g,c=un(x['r'],np.float32).copy(),un(x['rn']).copy();g[m]+=v[m];c[m]+=1;x.update(r=b64(g),rn=b64(c))
+    try: # the gauges of the same stations: the radar mosaic sees only about two of three wet days
+        had=set(S.setdefault('gau',[]))
+        for f in sorted(glob.glob((os.environ.get('CACHE') or W+'dl')+'/metar/metar_*.npy')):
+            h=int(re.findall(r'metar_(\d+)',f)[0])
+            if h in had or (S['gau'] and h<S['gau'][0]):continue
+            v=np.full(n,np.nan)
+            for r in np.load(f):
+                i=P.key.get((int(round(float(r[0])*100)),int(round(float(r[1])*100))))
+                if i is not None and us[i] and np.isfinite(r[3]):v[i]=r[9] if np.isfinite(r[9]) else 0.
+            if np.isfinite(v).sum()<100:continue
+            had.add(h);d0=np.ceil((h+loc)/24-1e-6).astype(int)-1 # an hour's rain fell before the hour
+            for e in np.unique(d0[us]):
+                if iso(e) not in S['day']:continue # a day that has been judged already
+                m=us&(d0==e)&np.isfinite(v);x=D(e)
+                if 'g' not in x:x.update(g=b64(np.zeros(n,np.float32)),gn=b64(np.zeros(n,np.int8)))
+                g,c=un(x['g'],np.float32).copy(),un(x['gn']).copy();g[m]+=v[m].astype(np.float32);c[m]+=1;x.update(g=b64(g),gn=b64(c))
+        S['gau']=sorted(had)[-60:]
+    except Exception as e:print('NOTE gauges not read:',repr(e)[:160])
     S['rad']=sorted(got)[-60:];S['hrs']=sorted(S['hrs'])[-60:]
 def judge(P,S,now,say=print): # now: hour of the newest reports
-    n=len(P.la);off=np.array(S['off'],float) if S['off'] else np.zeros((3,n));k=0 # local differences: high, low, number of days behind them
+    n=len(P.la);off=np.array(S['off'],float) if S['off'] else np.zeros((3,n));k=0;S0={'off':S['off'],'var':dict(S.get('var') or {})} # local differences: high, low, number of days behind them
     for d in sorted(S['day']):
         if now<day(d)*24+39:continue
         x=S['day'].pop(d);c=un(x['n']);ok=c>=7;H,L=un(x['hi'],np.int16)/10.,un(x['lo'],np.int16)/10.;rok=(un(x['rn'])>=20)&(P.reg<2);wet=un(x['r'],np.float32)>=1
+        if 'g' in x:q=(un(x['gn'])>=20)&(P.reg<2);rok,wet=(q,un(x['g'],np.float32)>=1) if q.sum()>=100 else (rok,wet)
+        try:import longfix as LF;PN=LF.at_points(P,H0+dt.timedelta(days=day(d)))
+        except Exception as e:PN=None;say('NOTE longfix in the checks:',repr(e)[:120])
         if ok.sum()<200:say('NOTE day',d,'has only',int(ok.sum()),'stations, not used');continue
         S['days']+=1;E=[]
         for f in S['pend']:
@@ -59,12 +80,19 @@ def judge(P,S,now,say=print): # now: hour of the newest reports
             if b is None:continue
             hi,lo,hs,ls,pw=un(b).reshape(5,n).astype(float);hi,lo,hs,ls,pw=hi/2,lo/2,np.maximum(hs/10,.3),np.maximum(ls/10,.3),pw/100;ld=f['days'].index(d)+1;k+=1;eh,el=H-hi,L-lo
             if ld<=2:E.append((ld,eh,el))
-            use=ok&(off[2]>=(1 if ld<=2 else 2));ah,al=eh-off[0],el-off[1];use&=(np.abs(ah)<30)&(np.abs(al)<30)
+            use=ok&(off[2]>=(1 if ld<=2 else 2));ah,al=eh-off[0],el-off[1];XH=None
+            if PN:
+                try:st=LF.steady(S0,*PN);q=LF.hilo(ld,[hi,lo,hs,ls],*PN,S0);z=off[2]/(off[2]+1.5);XH,XL=H-q[0]-off[0]*z+st[0],L-q[1]-off[1]*z+st[1] # as the card shows it at a station
+                except Exception as e:say('NOTE longfix in the checks:',repr(e)[:120])
+            use&=(np.abs(ah)<30)&(np.abs(al)<30)
             for g in range(5):
                 m=use&(P.reg==g)
                 if m.sum()>=12:
                     zh,zl=np.abs(ah[m])/hs[m],np.abs(al[m])/ls[m];v=[1,ah[m].mean(),al[m].mean(),np.abs(ah[m]).mean(),np.abs(al[m]).mean(),(np.minimum(zh,4)**2).mean()/2+(np.minimum(zl,4)**2).mean()/2,((zh<BAND).mean()+(zl<BAND).mean())/2];q=S['sum'].setdefault(str(g),{});a=q.get(str(ld),[0]*7);q[str(ld)]=[round(float(i*FADE+j),4) for i,j in zip(a,v)]
+                    if XH is not None: # size of the miss against the spread, for the bands
+                        v=[1,(np.minimum(np.abs(XH[m]),12)**2).mean(),(hs[m]**2).mean(),(np.minimum(np.abs(XL[m]),12)**2).mean(),(ls[m]**2).mean()];q=S.setdefault('var',{}).setdefault(str(g),{});a=q.get(str(ld),[0]*5);q[str(ld)]=[round(float(i*FADE+j),4) for i,j in zip(a,v)]
                 m=rok&(P.reg==g)
+                if PN and m.sum()>=40:pc=LF.rain(ld,pw,*PN);v=[1,pc[m].mean(),wet[m].mean(),((pc[m]-wet[m])**2).mean()];q=S.setdefault('wet2',{}).setdefault(str(g),{});a=q.get(str(ld),[0]*4);q[str(ld)]=[round(float(i*FADE+j),4) for i,j in zip(a,v)]
                 if m.sum()>=40:v=[1,pw[m].mean(),wet[m].mean(),((pw[m]-wet[m])**2).mean()];q=S['rain'].setdefault(str(g),{});a=q.get(str(ld),[0]*4);q[str(ld)]=[round(float(i*FADE+j),4) for i,j in zip(a,v)]
             m=rok
             if m.sum()>=80 and ld>=3:

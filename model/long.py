@@ -62,7 +62,7 @@ def pack():
     lam=np.interp(h,[0,120,264,360],[1,1,.3,.3]);wrap=lambda a,s:gaussian_filter(a,(0,s,s),mode=('nearest','nearest','wrap'));dif=wrap(T-X.mean(0),2.5);day=8
     for t in range(len(h)):X[:,t]+=lam[t]*dif[t]
     base=dt.datetime(1970,1,1)+dt.timedelta(hours=b0);local=dt.datetime.strptime(made,'%Y-%m-%dT%H:%M:%SZ')-dt.timedelta(hours=5);d0=dt.datetime(local.year,local.month,local.day)+dt.timedelta(days=1);lon=-179.5+np.arange(360);J=lambda a,q:'data:image/jpeg;base64,'+base64.b64encode(cv2.imencode('.jpg',np.clip(np.rint(a),0,255).astype(np.uint8),[cv2.IMWRITE_JPEG_QUALITY,q])[1]).decode();lin=lambda x,a,b:(x-a)/(b-a)*255
-    O={'run':(base).strftime('%Y-%m-%dT%H:%M:%SZ'),'made':made,'n':len(E)+1,'days':[],'hi':[],'lo':[],'hs':[],'ls':[],'wet':[],'mm':[],'maps':{'h':[],'T':[],'P':[],'R':[],'U':[]}};A=np.concatenate([X,T[None]]);B=np.concatenate([Y,R[None]]);txt=[];raw={};LS=None
+    O={'run':(base).strftime('%Y-%m-%dT%H:%M:%SZ'),'made':made,'n':len(E)+1,'days':[],'hi':[],'lo':[],'hs':[],'ls':[],'wet':[],'mm':[],'maps':{'h':[],'T':[],'P':[],'R':[],'U':[]}};A=np.concatenate([X,T[None]]);B=np.concatenate([Y,R[None]]);txt=[];raw={};MM=[];LS=None
     try:import longlearn as LL,score;LS=json.load(open(W+'out/state.json'));S=LL.get(LS)
     except Exception as e:print('NOTE two-week lessons not used:',repr(e)[:150]);LS=None
     for n in range(14):
@@ -73,7 +73,19 @@ def pack():
             c=A[:,a:b+1,:,x];hi[:,:,x]=c.max(1);lo[:,:,x]=c.min(1);ra[:,:,x]=B[:,b,:,x]-B[:,a,:,x]
         w=np.ones(len(A));w[-1]=np.interp(n,[0,5,9,13],[8,4,1.5,1]);w/=w.sum();mean=lambda v:np.tensordot(w,v,1);sd=lambda v,m:np.sqrt(np.maximum(np.maximum(np.tensordot(w,(v-m)**2,1),((v[:-1]-v[:-1].mean(0))**2).mean(0))*1.25,(.9+.12*n)**2));mh,ml=mean(hi),mean(lo);sh,sl=sd(hi,mh),sd(lo,ml)
         wet=np.stack([cv2.blur(np.concatenate([q[:,-2:],q,q[:,:2]],1),(3,3))[:,2:-2] for q in (ra>1).astype(np.float32)]);pw=(mean(wet)*len(A)+.12)/(len(A)+.6);mm=mean(np.maximum(ra,0))
-        if LS:raw[d.strftime('%Y-%m-%d')]=(mh,ml,sh,sl,pw);mh,ml,sh,sl,pw=LL.fix(S,n+1,mh,ml,sh,sl,pw) # kept as it came out, shown with what earlier ones have taught
+        raw[d.strftime('%Y-%m-%d')]=(mh,ml,sh,sl,pw);MM.append(mm) # kept as it came out
+    FX={k:list(x) for k,x in raw.items()} # shown with what earlier ones have taught (longfix.py), or, if that fails, with the plain rules of longlearn.py
+    try:
+        import longfix as LF;BX=LF.regions();add=np.zeros((2,180,360));ST=S if LS else None
+        for n,(k,x) in enumerate(FX.items()):
+            NO=LF.normals(dt.datetime.strptime(k,'%Y-%m-%d'));y=LF.hilo(n+1,x[:4],NO,BX,ST)+[LF.rain(n+1,x[4],NO,BX,ST)];assert all(np.isfinite(a).all() for a in y),'not finite'
+            if n<5:add+=(np.stack(y[:2])-np.stack(x[:2]))/5
+            FX[k]=y
+        sb=LF.steady(ST,NO,BX);O['st']=LF.places(ST,sb);O['add']=[J(128+a*10,80) for a in add-sb*LF.inside()] # the card takes the level of a place from the detailed days: this must not undo what was learned here, except in the lower 48, where the 3-mile runs know better
+    except Exception as e:
+        print('NOTE longfix not used:',repr(e)[:200]);O.pop('add',None);O.pop('st',None);FX={k:(LL.fix(S,i+1,*x) if LS else x) for i,(k,x) in enumerate(raw.items())}
+    for n,(k,(mh,ml,sh,sl,pw)) in enumerate(FX.items()):
+        d=d0+dt.timedelta(days=n);mm=MM[n]
         O['days'].append(d.strftime('%Y-%m-%d'));O['hi'].append(J(lin(mh,-60,48),82));O['lo'].append(J(lin(ml,-60,48),82));O['hs'].append(J(sh*20,72));O['ls'].append(J(sl*20,72));O['wet'].append(J(pw*255,74));O['mm'].append(J(np.where(mm>.2,np.log(np.maximum(mm,.2)/.2)/np.log(500)*255,0),70));txt.append('%.1f'%float(np.median(sh[30:65])))
     def rain(i,n,qu):r=np.maximum(R[i]-R[i-n],0)/(3*n);return J(np.where(r>.036,np.maximum(np.log(np.maximum(r,.036)/.036)/np.log(300)*255,8),0),qu) # mean of the hours before, n steps of 3
     try:import archlearn;DR=archlearn.drift()

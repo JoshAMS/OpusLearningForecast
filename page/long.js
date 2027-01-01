@@ -8,11 +8,17 @@ const bil=(p,la,lo)=>{const{w,h,d}=p;let fx=(lo+180)/360*w-.5,fy=(90-la)/180*h-.
 O.setLong=async D=>{const n=D?.days?.length;if(!(n>=7&&n<=16)||!D.days.every(d=>/^\d{4}-\d\d-\d\d$/.test(d))||['hi','lo','hs','ls','wet','mm'].some(k=>!Array.isArray(D[k])||D[k].length!==n))throw Error('not a two-week forecast');
   const o={run:Date.parse(D.run),made:Date.parse(D.made),n:+D.n||0,days:D.days.slice(),maps:{h:[]}};for(const k of['hi','lo','hs','ls','wet','mm']){o[k]=[];for(const u of D[k])o[k].push(await dec(u))}
   if(Array.isArray(D.maps?.h)&&D.maps.h.length>4){o.maps.h=D.maps.h.map(Number);if(D.maps.T)for(const v of'TPRU'){o.maps[v]=[];for(const u of D.maps[v]||[])o.maps[v].push(await dec(u))}for(const a of o.maps.R||[])for(let i=0;i<a.d.length;i++)if(a.d[i]<7)a.d[i]=0}
+  if(Array.isArray(D.add)&&D.add.length===2)try{o.add=[await dec(D.add[0]),await dec(D.add[1])]}catch(e){o.add=null}// what the last step added on the first 5 days and the detailed forecast must not undo
+  if(Array.isArray(D.st))o.st=D.st.filter(s=>Array.isArray(s)&&s.length===4&&s.every(Number.isFinite));// what weather stations still differ by: lat*100, lon*100, high, low (tenths of a degree C)
   L=O.long=o;O.rev=(O.rev||0)+1};
 O.longAt=(la,lo)=>!L?[]:L.days.map((d,i)=>{const v=k=>bil(L[k][i],la,lo),mm=v('mm');return{d,hi:v('hi')*SC.T[0]-60,lo:v('lo')*SC.T[0]-60,hs:v('hs')/20,ls:v('ls')/20,wet:clamp(v('wet')/255,0,1),mm:mm<4?0:.2*Math.exp(Math.log(500)*mm/255)}});
 /* The two-week maps are coarse. The days that the detailed forecast covers too show how far a place usually differs from them (height, shore, city): that difference is carried on.
    D: finished days of the detailed forecast, [{d:'2026-12-25', hi, lo}] */
-O.longFor=(la,lo,D)=>{const A=O.longAt(la,lo),q=(D||[]).map(x=>{const a=A.find(y=>y.d===x.d);return a&&[x.hi-a.hi,x.lo-a.lo]}).filter(Boolean),m=k=>q.length?clamp(q.reduce((s,x)=>s+x[k],0)/(q.length+.5),-9,9):0,a=m(0),b=m(1);return A.map(x=>{let hi=x.hi+a,lo=x.lo+b;if(hi<lo+1){const c=(hi+lo)/2;hi=c+.5;lo=c-.5}return{...x,hi,lo,k:hi+lo<1.5&&hi<2.5?1:hi<6&&lo<1?2:0}})};// k: 0 rain, 1 snow, 2 could be either
+O.longFor=(la,lo,D)=>{const A=O.longAt(la,lo),e=L?.add?L.add.map(p=>(bil(p,la,lo)-128)/10):[0,0],q=(D||[]).map(x=>{const a=A.find(y=>y.d===x.d);return a&&[x.hi-a.hi+e[0],x.lo-a.lo+e[1]]}).filter(Boolean),m=k=>q.length?clamp(q.reduce((s,x)=>s+x[k],0)/(q.length+.5),-9,9):0;let a=m(0),b=m(1);
+  // a weather station close by has shown its own steady difference: it counts half in the lower 48, where the 3-mile runs know the place too, and more elsewhere
+  let s0=null,d0=40;for(const s of L?.st||[]){const y=(s[0]/100-la)*111,x=(s[1]/100-lo)*111*Math.cos(la*Math.PI/180),d=Math.hypot(x,y);if(d<d0){d0=d;s0=s}}
+  if(s0){const us=la>25&&la<49.5&&lo>-125&&lo<-67,w=(us?.5:.8)*(1-d0/40);a+=w*(s0[2]/10-a);b+=w*(s0[3]/10-b)}
+  return A.map(x=>{let hi=x.hi+a,lo=x.lo+b;if(hi<lo+1){const c=(hi+lo)/2;hi=c+.5;lo=c-.5}return{...x,hi,lo,k:hi+lo<1.5&&hi<2.5?1:hi<6&&lo<1?2:0}})};// k: 0 rain, 1 snow, 2 could be either
 // chance of a wet day on a map: d is a date like 2026-12-31, before or after the days there are the nearest one is used
 O.longDay=d=>!L?-1:clamp(L.days.findIndex(x=>x>=d)<0?L.days.length-1:L.days.findIndex(x=>x>=d),0,L.days.length-1);
 O.longChance=(i,g)=>{const o=new Float32Array(g.n),p=L.wet[i];for(let k=0;k<g.n;k++)o[k]=clamp(bil(p,g.la[k],g.lo[k])/255,0,1);return o};
