@@ -3,7 +3,7 @@ python3 score.py   (after step.py, models.py and archive.py; reads and rewrites 
 Kept from run to run in state.json, "score": pend = forecasts still waiting for their hour, sum = misses so far by model, temperature or pressure, region and hours ahead.
 Opus Core itself never reads this: it only tells the pages which model to trust where."""
 import json,os,re,base64,datetime as dt,numpy as np
-W=os.path.dirname(os.path.abspath(__file__))+'/';H0=dt.datetime(1970,1,1);LEAD=[12,24,48,72,96,120];REG=['East','West','North','Tropics','South'];FADE=.97
+W=os.path.dirname(os.path.abspath(__file__))+'/';H0=dt.datetime(1970,1,1);LEAD=[12,24,48,72,96,120];REG=['East','West','North','Tropics','South'];FADE=.97;DAYM=('us','opus','core','gfs','euro')
 hr=lambda s:(dt.datetime.strptime(s[:16],'%Y-%m-%dT%H:%M')-H0).total_seconds()/3600
 def region(a,o):return np.where((a>24.4)&(a<50)&(o>-126)&(o<-66),np.where(o>-100,0,1),np.where(np.abs(a)<=20,3,np.where(a>0,2,4)))
 def picture(u):
@@ -33,7 +33,7 @@ def forecasts(P): # {model: (run hour, {valid hour: (temperature, pressure) at t
     if os.path.exists(W+'out/arch.json'):m=json.load(open(W+'out/arch.json'));D=json.loads(''.join(json.load(open(W+'out/arch%d.json'%i))['s'] for i in range(m['parts'])));o['opus']=(r,grid(D,r,D['start']/36e5,LEAD[:5]+[108]))
     if os.path.exists(W+'out/us.json'):
         D=json.load(open(W+'out/us.json'));a=hr(D['an']);b=D['box'];IN=(P.la>b[1]+1.5)&(P.la<b[3]-1.5)&(P.lo>b[0]+1.5)&(P.lo<b[2]-1.5)&(P.reg<2);z=P.at(picture(D['elev'])/255*4000,b);q={}
-        for h in(12,24,48):
+        for h in LEAD:
             k=int(r+h-a)
             if 0<k<len(D['T']) and D['T'][k] and k%3==0 and D['P'][k]:q[r+h]=(np.where(IN,P.at(lt(picture(D['T'][k])),b)+(z-P.el)*.0062,np.nan),np.where(IN,P.at(lp(picture(D['P'][k])),b),np.nan))
         o['us']=(r,q)
@@ -61,6 +61,30 @@ def types(P,t,q): # which kinds of weather the stations see at this hour, and th
     c=B(37,50,-106,-70)
     if m(t,B(40,49.5,-104,-80))<-11:o['polar']=c
     return o
+def day(P,S,V,m,ld,dt_,dq): # the quick score: the misses of this one hour, not blended with older ones. [stations, mean miss of T, stations, mean miss of the pressure] in the Lower 48, then on the whole globe
+    if m not in DAYM:return
+    o=[]
+    for a in(P.reg<2,P.reg>=0):
+        for d,big in((dt_,25),(dq,30)):e=np.abs(d[a&np.isfinite(d)]);e=e[e<big];o+=[len(e),round(float(e.mean()),3) if len(e) else 0]
+    S.setdefault('day',{}).setdefault(str(V),{}).setdefault(m,{})[str(ld)]=o
+def quick(S,keep=14): # for the page: {area: {hours ahead: [[hour measured, OLF's miss in T, GFS's, the Euro's, the same three for the pressure], ...]}}, only hours that all three forecast
+    D=S.get('day') or {}
+    if os.path.exists(W+'longquick0.json'): # the days before the quick score began
+        for V,x in json.load(open(W+'longquick0.json')).items():
+            for m,y in x.items():
+                for l,z in y.items():D.setdefault(V,{}).setdefault(m,{}).setdefault(l,z)
+    if not D:return {}
+    top=max(map(int,D))
+    for V in [V for V in D if int(V)<top-24*keep]:D.pop(V)
+    S['day']=D;o={}
+    for a,me,i,least in(('us','us',0,80),('world','opus',4,500)):
+        for l in LEAD[1:]:
+            R=[]
+            for V in sorted(D,key=int):
+                c=[D[V].get(m,{}).get(str(l)) for m in(me,'gfs','euro')]
+                if int(V)>top-24*5 and all(c) and min(x[i] for x in c)>=least and min(x[i+2] for x in c)>=least/2:R.append([int(V)]+[round(x[i+1],2) for x in c]+[round(x[i+3],2) for x in c])
+            if R:o.setdefault(a,{})[str(l)]=R
+    return o
 def verify(P,S,tab,upto,say=print):
     k=0;TY={V:types(P,*x) for V,x in tab.items()}
     for f in S['pend']:
@@ -69,7 +93,7 @@ def verify(P,S,tab,upto,say=print):
             if V>upto:continue
             b=f['f'].pop(v)
             if V not in tab:continue
-            T,Q=P.unpack(b);t,q=tab[V];ld=min(LEAD,key=lambda l:abs(l-(V-f['r'])));k+=1
+            T,Q=P.unpack(b);t,q=tab[V];ld=min(LEAD,key=lambda l:abs(l-(V-f['r'])));k+=1;abs(ld-V+f['r'])<4 and day(P,S,V,f['m'],ld,T-t,Q-q)
             for n,x,y,big in(('T',T,t,25),('P',Q,q,30)):
                 d=x-y;ok=np.isfinite(d)&(np.abs(d)<big)
                 for w,mk in TY[V].items(): # the casebook: the same misses by kind of weather
@@ -88,7 +112,7 @@ def table(S): # what the pages read: average miss and average error with its sig
     return o
 def main():
     import obs
-    F=W+'out/state.json';s=json.load(open(F));P=Points();old=json.load(open(W+'state.json')).get('score') or {};S={'pend':old.get('pend',[]),'sum':old.get('sum',{}),'checks':old.get('checks',0),'since':old.get('since') or s['ta'],**({'type':old['type']} if old.get('type') else {}),'got':old.get('got',[])};tab={}
+    F=W+'out/state.json';s=json.load(open(F));P=Points();old=json.load(open(W+'state.json')).get('score') or {};S={'pend':old.get('pend',[]),'sum':old.get('sum',{}),'checks':old.get('checks',0),'since':old.get('since') or s['ta'],**({'type':old['type']} if old.get('type') else {}),'got':old.get('got',[]),'day':old.get('day') or {}};tab={}
     if os.path.exists(W+'us_mem.json'): # forecasts of the US machine that wait to be checked
         for f in json.load(open(W+'us_mem.json')):
             f.pop('s',None);f.pop('d2',None)
@@ -99,6 +123,11 @@ def main():
     for m,(r,q) in forecasts(P).items():
         q={int(v):P.pack(*x) for v,x in q.items() if v>hr(s['ta'])-2}
         if q and (m,int(r)) not in have:S['pend'].append({'m':m,'r':int(r),'f':q});new.append(m)
-    s['score']=S;json.dump(s,open(F,'w'),separators=(',',':'));T=table(S);json.dump({**T,'made':json.load(open(W+'out/meta.json'))['made']},open(W+'out/score.json','w'));print('OK scorecard:',k,'forecasts checked, new:',' '.join(new),'| waiting',len(S['pend']),'(%d KB)'%(len(json.dumps(S))//1024))
+    try:q_=quick(S)
+    except Exception as e:q_={};print('NOTE no quick score:',repr(e)[:200])
+    s['score']=S;json.dump(s,open(F,'w'),separators=(',',':'));T=table(S);json.dump({**T,'quick':q_,'made':json.load(open(W+'out/meta.json'))['made']},open(W+'out/score.json','w'));print('OK scorecard:',k,'forecasts checked, new:',' '.join(new),'| waiting',len(S['pend']),'(%d KB)'%(len(json.dumps(S))//1024))
+    for a in q_:
+        for l,R in q_[a].items():
+            z=lambda R:np.mean(R,0) if R else None;n,b=[z([x for x in R if R[-1][0]-24*(i+1)<x[0]<=R[-1][0]-24*i]) for i in(0,1)];print('LONG QUICK SCORE',a,int(l)//24,'days ahead: T %.2f against %.2f C, pressure %.2f against %.2f mb'%(n[1],n[2:4].mean(),n[4],n[5:].mean()),'' if b is None else '| day before T %.2f/%.2f, pressure %.2f/%.2f'%(b[1],b[2:4].mean(),b[4],b[5:].mean()))
     for m in T['m']:print('  ',m,'T',T['m'][m].get('T',{}).get('e'),'P',T['m'][m].get('P',{}).get('e'))
 if __name__=='__main__':main()
