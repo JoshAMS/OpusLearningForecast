@@ -246,9 +246,15 @@ if __name__=='__main__':
     sys.path.insert(0,W)
     if sys.argv[1]=='pick':
         now=dt.datetime.strptime(os.environ['NOW'],'%Y-%m-%dT%H:%M:%SZ') if os.environ.get('NOW') else dt.datetime.now(dt.timezone.utc).replace(tzinfo=None);os.environ['USRES']='3';os.makedirs(W+'out',exist_ok=True);[os.remove(W+'out/'+x) for x in('box.json',) if os.path.exists(W+'out/'+x)];o,S=pick(now);json.dump({'made':now.strftime('%Y-%m-%dT%H:%M:%SZ'),**o},open(W+'out/box_pick.json','w'));say('PICK',json.dumps(o));say('GO storms worth a closer look around %.1fN %.1fW'%(o['la'],-o['lo']) if o['go'] else 'QUIET nothing to run this hour: score %.1f'%o['score'])
-    elif sys.argv[1]=='run':main()
+    elif sys.argv[1]=='run':
+        try:import prog;t_,n_,w_=prog.alive('box');prog.start('box',t_,n_);n_ and os.environ.update(NOW=w_)
+        except Exception as e:print('NOTE no progress:',repr(e)[:160],flush=True)
+        main()
     elif sys.argv[1]=='writes':
         try:import github;print=github.tee
         except Exception as e:print('NOTE no github.py:',repr(e)[:80])
         writes(sys.argv[2],len(sys.argv)>3)
-    elif sys.argv[1]=='super':sup()
+    elif sys.argv[1]=='super':
+        try:import prog;t_,n_,w_=prog.alive('sup');prog.start('sup',t_,n_)
+        except Exception as e:print('NOTE no progress:',repr(e)[:160],flush=True)
+        sup()

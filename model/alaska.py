@@ -32,7 +32,8 @@ FAR=True # True: goes on to day 5 after the first two days are saved
 KEEP=('T2','RH2','U10','V10','SLP','rain','snow','T850','smoke')
 def go_on(hours=120,step=24): # days 3 to 5, after the first two days are handed on and saved: the world around it goes on at 32 miles from hour 48, and the 6-mile run from the very state it had then. Writes out/ak.json again, with a map every 3 hours from hour 48 on
     import oc,rapid;t0=time.time();say=lambda *a,**k:print('%5.0f s'%(time.time()-t0),*a,flush=True);z=np.load(W+'ak_go.npz');TH=int(z['TH']);E0=int(z['hours'][-1]);m=grid();s48={k[2:]:z[k].astype(float) for k in z.files if k.startswith('s_')};r48=np.asarray(s48['rain'],np.float32)
-    oc.run({k:v.copy() for k,v in s48.items()},z['TC'].astype(float),float(z['EH'])+E0,hours-E0,'ak',3);say('the world on to hour',hours)
+    import prog;kp=prog.kept('ak_keep.pkl') # what was finished before the machine was restarted
+    if not(kp and all(os.path.exists(W+'ak_%03d.bin'%h) for h in range(3,hours-E0+1,3))):oc.run({k:v.copy() for k,v in s48.items()},z['TC'].astype(float),float(z['EH'])+E0,hours-E0,'ak',3);say('the world on to hour',hours);prog.keep('ak_keep.pkl',{'a':E0})
     class Q(dict):
         last={}
         def __getitem__(s,h):
@@ -44,18 +45,22 @@ def go_on(hours=120,step=24): # days 3 to 5, after the first two days are handed
     ST=Q({h:0 for h in range(E0,hours+1,3)});w=rapid.rim(m.NY,m.NX);raw=W+'ak_go.raw';F={k:[z['f_'+k]] for k in KEEP};HH=[int(h) for h in z['hours']];O={}
     for n in z.files:
         if n[0]=='o' and n[1].isdigit():h,k=n[1:].split('_',1);O.setdefault(int(h),{})[k]=z[n]
+    if kp and 'F' in kp:F,HH,O=kp['F'],kp['HH'],kp['O'];say('NOTE started again: maps to hour',kp['a'],'are there')
     for a in range(E0,hours,step):
         b=a+step
-        with open(W+'ak_in.raw','wb') as o:
-            o.write(w.astype('<f4').tobytes())
-            with open(raw,'rb') as i:__import__('shutil').copyfileobj(i,o,1<<24)
-        os.remove(raw);env={'INIT':W+'ak_in.raw',**({'SAVE':'%d=%s'%(b,raw)} if b<hours else {})};g=m.run(ST,TH,[],hours=b,cache=str(z['cache'])+'/box',log=say,env=env,start=a,nudge=False,radar=False);os.remove(W+'ak_in.raw')
+        if kp and a<kp['a']:continue
+        if os.path.exists(raw) or not os.path.exists(W+'ak_in.raw'):
+            with open(W+'ak_in.raw','wb') as o:
+                o.write(w.astype('<f4').tobytes())
+                with open(raw,'rb') as i:__import__('shutil').copyfileobj(i,o,1<<24)
+            os.remove(raw)
+        env={'INIT':W+'ak_in.raw',**({'SAVE':'%d=%s'%(b,raw)} if b<hours else {})};g=m.run(ST,TH,[],hours=b,cache=str(z['cache'])+'/box',log=say,env=env,start=a,nudge=False,radar=False);os.remove(W+'ak_in.raw')
         if g['stopped']:say('NOTE broke off at hour',g['stopped']);break
         k=[i for i,h in enumerate(g['hours']) if h%3==0 and h>a]
         for v in KEEP:y=np.asarray(g[v],np.float32);F[v].append((y[k]-y[0]+F[v][-1][-1]) if v in('rain','snow') else y[k])
         HH+=[int(g['hours'][i]) for i in k];O.update(g['outer']);say('to hour',HH[-1],'| warmth jumps by %.2f in the first hour'%np.abs(g['T2'][1]-F['T2'][-2][-1])[20:-20,20:-20].mean())
-        f={v:np.concatenate(F[v]) for v in KEEP};f.update(hours=np.array(HH),outer=O,z=m.fixed()['z'],land=m.fixed()['land'],stopped=None,t0=float(TH),columns=None);n=m.export(f,W+'out/ak.json',run=str(z['run']),an=str(z['an']),made=str(z['made']));say('maps to hour %d, %d KB'%(HH[-1],n//1024))
-    import glob;[os.remove(p) for p in glob.glob(W+'ak_[0-9][0-9][0-9].bin')+glob.glob(W+'ak_*.raw')];print('READY days 3 to 5 of Alaska: maps to hour %d, %.0f s'%(HH[-1],time.time()-t0),flush=True)
+        f={v:np.concatenate(F[v]) for v in KEEP};f.update(hours=np.array(HH),outer=O,z=m.fixed()['z'],land=m.fixed()['land'],stopped=None,t0=float(TH),columns=None);n=m.export(f,W+'out/ak.json',run=str(z['run']),an=str(z['an']),made=str(z['made']));say('maps to hour %d, %d KB'%(HH[-1],n//1024));prog.keep('ak_keep.pkl',dict(a=b,F=F,HH=HH,O=O))
+    import glob;[os.remove(p) for p in glob.glob(W+'ak_[0-9][0-9][0-9].bin')+glob.glob(W+'ak_*.raw')+glob.glob(W+'ak_keep.pkl')];print('READY days 3 to 5 of Alaska: maps to hour %d, %.0f s'%(HH[-1],time.time()-t0),flush=True)
 def hand(m,f,TH,made,path): # pressure, temperature, wind (east, north) and moisture at every second point, 0, 3 and 6 hours after the start
     import rapid
     L=m.L;co,si=np.cos(m.ROT[::2,::2]),np.sin(m.ROT[::2,::2]);P={}
@@ -102,6 +107,8 @@ def twin():
 if __name__=='__main__':
     import sys
     if sys.argv[1:]==['on']:
+        try:import prog;t_,n_,_=prog.alive('ak5');prog.start('ak5',t_,n_)
+        except Exception as e:print('NOTE no progress:',repr(e)[:160],flush=True)
         try:go_on()
         except Exception as e:__import__('traceback').print_exc();print('NOTE no days 3 to 5 for Alaska:',repr(e)[:300],flush=True)
     if sys.argv[1:]==['twin']:

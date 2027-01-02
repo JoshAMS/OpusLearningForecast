@@ -128,7 +128,8 @@ def run(states,t0,surface_reports,hours=48,balloons=None,warm=6,sfc=None,cache=N
     td=at(S['tdeep'])+.0065*(at(S['zs'])/oc.G-F['z']);forest=np.clip(F['z0']/.5,0,1);frac=np.clip(s['swe']/20,0,1);alb=np.where(F['land']>.5,.2-.05*F['veg']/100-.03*forest,.07);alb=alb*(1-frac)+frac*(.68-.36*forest);alb=np.where((F['land']<=.5),np.where(s['ice']>.5,.6,.07),alb)
     g=states[min(H,key=abs)];x=np.linspace(.45,1,40);ps=np.exp(at(g['lnps']));Ph=(oc.SF[:,None]*ps[::9,::9].ravel()[None]/1e5)**.2857;th=np.stack([at(t)[::9,::9].ravel() for t in g['T']])/Ph;m=(Ph>.45);cf=np.polyfit(Ph[m],th[m],3)[::-1] # mean warmth of the air, which the pressure force is measured against
     tt=H0+dt.timedelta(hours=float(t0));hd=[NX,NY,L,oc.L,d-c,b-a,len(H),hs,hours,tt.hour+tt.minute/60,tt.timetuple().tm_yday-1+tt.hour/24,dt_,DX,len(ob),len(bl),.5]
-    tag='%s/us_%d_%d'%(os.environ.get('TMPDIR','/tmp'),os.getpid(),int(t0));f4=lambda a:np.asarray(a).astype('<f4').tobytes();sw=np.where(F['land']>.5,s['swe'],0)
+    CK=W+'ck_%s_%dx%d_%s_%d_%d_%d'%(USR,NX,NY,(BOXC or AREA).replace(',','_'),int(t0),hs,hours) if os.environ.get('CKON') and not fill and hours>0 and not any(k in (env or {}) for k in('STORM','NEST','PSAVE')) else None # the run keeps its state about every minute, and goes on from there when the machine was restarted
+    tag='%s/us_%d_%d'%(W[:-1] if CK else os.environ.get('TMPDIR','/tmp'),os.getpid(),int(t0));f4=lambda a:np.asarray(a).astype('<f4').tobytes();sw=np.where(F['land']>.5,s['swe'],0)
     with open(tag+'.in','wb') as f:
         for z in(hd,cf,AH,BH_,oc.SH,H):f.write(f4(z))
         f.write(w(S['zs']/oc.G))
@@ -155,16 +156,29 @@ def run(states,t0,surface_reports,hours=48,balloons=None,warm=6,sfc=None,cache=N
         except Exception as e:log('NOTE radar rain not used: '+repr(e)[:160])
     if 'sw' in s:np.asarray(s['sw']).astype('<f4').tofile(tag+'.soil');env['SOILW']=tag+'.soil'
     if fill:env['FILL']='1'
-    out=None
-    for step in(dt_,dt_*.6): # a run that breaks off is tried once more with shorter steps
-        if os.path.exists(tag+'.all'):os.remove(tag+'.all')
+    out=None;KO=None
+    if CK and os.environ.get('GOON_AFTER') and os.path.exists(CK+'.bin') and os.path.exists(CK+'.json'): # everything is ready as it was before the restart: the same files, the same settings
+        try:
+            KO=json.load(open(CK+'.json'));assert all(os.path.exists(KO['tag']+e) for e in('.in','.out','.all')) and not any(v.startswith(KO['tag']) and not os.path.exists(v) for v in KO['env'].values())
+            [os.remove(tag+e) for e in('.in','.rad','.cur','.soil') if os.path.exists(tag+e) and tag!=KO['tag']];tag,env,dt_=KO['tag'],{**KO['env'],'CKGO':'1'},KO['dt']
+        except Exception as e:log('NOTE the kept state is not used:',repr(e)[:160]);KO=None
+    steps=[dt_,dt_*.6]
+    while steps: # a run that breaks off is tried once more with shorter steps
+        step=steps.pop(0)
+        if os.path.exists(tag+'.all') and not KO:os.remove(tag+'.all')
+        if CK:
+            env={**env,'CKPT':CK+'.bin'}
+            if not KO:json.dump({'tag':tag,'env':env,'dt':step},open(CK+'.json','w'));os.path.exists(CK+'.bin') and os.remove(CK+'.bin')
         if step!=dt_:log('regional run broke off, once more with shorter steps');f=open(tag+'.in','r+b');f.seek(44);f.write(f4([step]));f.close()
         # what the world run has learned about the ground and calm nights counts as a factor on this model's own values
         r=subprocess.run([exe,tag+'.in',tag+'.out']+[tag+'.all'],capture_output=True,text=True,env={**{k:('%.5g'%(float(v)*{'SKIN':8/12.999,'TAIL':4/8.4018}[k]) if k in('SKIN','TAIL') and os.environ.get('USRES','6')!='3' else v) for k,v in os.environ.items() if k not in('LAM','TCV')},'OMP_NUM_THREADS':os.environ.get('OMP_NUM_THREADS','2'),'OMP_WAIT_POLICY':'passive',**(env or {})});log(r.stdout.strip()[-6000:]+r.stderr[-500:]);a=np.fromfile(tag+'.out','<f4').reshape(-1,1+len(NAMES)*NX*NY);n=len(a)
         if out is None or n>len(out):out=a
+        if KO:
+            env.pop('CKGO',None);KO=None
+            if r.returncode==7:log('NOTE the kept state could not be read, this run starts anew');out=None;steps.insert(0,step);continue
         if r.returncode==0:break
-        if r.returncode in(1,2,4):raise RuntimeError('regional model: code %d %s'%(r.returncode,r.stderr[-300:]))
-    [os.remove(tag+e) for e in('.rad','.cur','.soil') if os.path.exists(tag+e)]
+        if r.returncode in(1,2,4,7):raise RuntimeError('regional model: code %d %s'%(r.returncode,r.stderr[-300:]))
+    [os.remove(tag+e) for e in('.rad','.cur','.soil') if os.path.exists(tag+e)];CK and [os.remove(CK+e) for e in('.bin','.json') if os.path.exists(CK+e)]
     cs=int(env.get('COLS',2))
     if fill:
         if r.returncode:raise RuntimeError('columns of the global maps: code %d'%r.returncode)

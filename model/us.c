@@ -147,10 +147,23 @@ static void lwrad(int n,float (*T)[NX],float (*p)[NX],float (*dp)[NX],float (*q)
 static inline float cosz(float la,float lo,float h){float de=-.40910f*cosf(6.2832f*(doy+10)/365.25f),b_=6.2832f*(doy-81)/364,eq=9.87f*sinf(2*b_)-7.53f*cosf(b_)-1.5f*sinf(b_),ha=((h+eq/60)/24+lo/360)*6.2832f-3.14159f;/* eq: minutes the sun is ahead of the clock */float c=sinf(la)*sinf(de)+cosf(la)*cosf(de)*cosf(ha);return MAX(c,0.f);}
 static inline float ozone(float u){return .118f*u/powf(1+138.6f*u,.805f)+.02118f*u/(1+.042f*u+.000323f*u*u);}
 static inline float vap(float w){return 2.9f*w/(powf(1+141.5f*w,.635f)+5.925f*w);} /* sunlight absorbed by w g/cm2 of vapour (Lacis and Hansen 1974) */
+/* cloud that the weather satellites see goes straight to the radiation (CLD=file of skycast.py): share of the sky and height of its top, as seen before the start, moved and kept after it. Full weight P_CLW up to the start, then fading: for sunlight to a third after P_CLT hours (tried on two days: 4 h is too short), for the heat rays after P_CLN hours (at night it helps for about 3 hours, later the model's own cloud is as good).
+   Only the sun's and the heat rays are changed, no water is put into the air (that had gone within an hour). Under high cloud (top above 450 mb) the model's own lower cloud stays; where clear sky is seen the model's cloud loses its share */
+static float P_CLW=1,P_CLT=10,P_CLN=5,P_CLH=3.5f;/* high cloud (top above 450 mb) moves off or thins out sooner: Kansas on 31 Dec 2026 was better for 3 hours and worse from the fourth on */static int ncl=0;static float *clh,(*clc)[NY][NX],(*clp)[NY][NX],(*clt)[NY][NX],(*cle)[NY][NX]; /* share, top (mb), optical depth for sunlight, share of the heat rays that it holds back */
+static void skyseen(int j,float (*p)[NX],float (*T)[NX],float (*tc)[NX],float (*ts_)[NX],double t){
+  int a=0;while(a<ncl-1&&clh[a+1]<=t)a++;int b=MIN(a+1,ncl-1);float f=b>a?CLIP((t-clh[a])/(clh[b]-clh[a]),0.,1.):0.f,h=MAX(t,0.),w0=P_CLW*expf(-h*h/(P_CLT*P_CLT)),wl0=P_CLW*expf(-h*h/(P_CLN*P_CLN)),wh=P_CLW*expf(-h*h/(P_CLH*P_CLH));if(w0<.02f)return;
+  for(int i=0;i<NX;i++){if(clc[a][j][i]<0||clc[b][j][i]<0)continue;
+#define AB(x) (x[a][j][i]+(x[b][j][i]-x[a][j][i])*f)
+    float c=AB(clc),od=AB(clt),em=AB(cle),top=(f<.5f?clp[a]:clp[b])[j][i]*100.f,x[L],own=0,w=w0,wl=wl0;if(c>.05f&&top>10000.f&&top<45000.f){w=MIN(w,wh);wl=MIN(wl,wh);}int kt=-1;if(c>.05f&&top>10000.f)for(kt=3;kt<L-3&&p[kt][i]<top;kt++);
+    for(int k=0;k<L;k++){x[k]=tc[k][i]*(c<=.05f?0.f:kt>=0&&k<kt-1?(c<.9f?c:0.f):MIN(1.f,c+.1f));own+=ts_[k][i];} /* above the top there is nothing, clear gaps thin out the rest */
+    if(kt>=0)for(int k=kt;k<kt+2;k++)x[k]=MAX(x[k],-.5f*logf(1-MIN(em,.98f)));
+    float g=own>.01f?MIN(od/own,1.f):1.f,more=MAX(od-own,0.f);int k0=kt>=0?kt:L-8; /* sunlight: as thick in all as it was seen */
+    for(int k=0;k<L;k++){tc[k][i]+=wl*(x[k]-tc[k][i]);ts_[k][i]+=w*(ts_[k][i]*g+(k==k0||k==k0+1?.5f*more:0.f)-ts_[k][i]);}}}
 static float P_LWC=.1f,P_SHD=.7f/* clouds are lumpy: a mean depth shades more than the lumps do (Cahalan 1994) */,P_ECC=1;static void radrow(int j,double every){static _Thread_local float T[L][NX],p[L][NX],dp[L][NX],q[L][NX],tc[L][NX],ts_[L][NX],net[L+1][NX];R1 olr,s,clear,xl_;for(int i=0;i<NX;i++)clear[i]=1;
   FK S_ FI{float d=A[k+1]-A[k]+(B[k+1]-B[k])*ps[j][i],pp=A[k]+B[k]*ps[j][i]+d/2,x=expf(KAP*logf(pp*1e-5f)),t=th[j][k][i]*x;T[k][i]=t;p[k][i]=pp;dp[k][i]=d;q[k][i]=qv[j][k][i];
       float rh=qv[j][k][i]/qsm(t,pp),rc=pp>.85f*ps[j][i]?.90f:.80f,cf=rh>rc?1-sqrtf(MAX((1-rh)/(1-rc),0.f)):0.f;cf=MIN(cf,1.f);float w=qc[j][k][i],in=.05f*qsm(t,pp);/* thin cloud between the model's cells */w=MAX(w,cf*cf*MIN(in,2e-4f));cf=qc[j][k][i]>1e-5f?MAX(cf,.6f+.4f*MIN(qc[j][k][i]*1e4f,1.f)):cf;
       float f=fliq(t),m=d/GR,kl=1.66f*(f*95.f+(1-f)*45.f),x1=m*(kl*w+1.66f*6*qs[j][k][i]),tl=cf>.01f?-logf(1-MIN(cf,.999f)*(1-expf(-x1/cf))):0.f;tc[k][i]=tl;/* sunlight: optical depth */ts_[k][i]=m*(w*(f*150.f+(1-f)*60.f)+12*qs[j][k][i])*(cf>.01f?cf:0.f);}
+  if(ncl)skyseen(j,p,T,tc,ts_,tnow+every/2);
   R1 ts;S_ FI{ts[i]=Ts[j][i];}lwrad(NX,T,p,dp,q,tc,ts,net,glw[j],olr);/* goes together with P_SKIN 8 (was 12) and P_TAIL 4 (was 8): tried on 5 cases of 28 and 29 Dec 2026, Colorado, Kansas, Arizona and the Carolinas, day and night */
   if(P_LWC>0)S_ FI{float t=T[L-1][i],e=P_LWC*MAX(SIG*t*t*t*t-glw[j][i],0.f);glw[j][i]+=e;float m=0;for(int k=L-1;k>=0&&p[k][i]>ps[j][i]-15000;k--)m+=dp[k][i];xl_[i]=m>0?e/m:0;}else memset(xl_,0,sizeof xl_);/* a clear, dry sky sends down more heat than the bands above give: 13 to 30 W/m2 against NOAA's analyses over Kansas and Arizona, 28 Dec 2026. The lowest 150 mb pay for it */
   R1 tau,wv;memset(tau,0,sizeof tau);memset(wv,0,sizeof wv);FK S_ FI{tau[i]+=ts_[k][i];wv[i]+=q[k][i]*dp[k][i]/GR*.1f*p[k][i]*1e-5f;}
@@ -304,6 +317,17 @@ static void physrow(int j,float d,int cu){
   if(smo){R1 cl_;memset(cl_,0,sizeof cl_);FK S_ FI{cl_[i]=cl_[i]>0||qc[j][k][i]>1e-5f?1:0;float rr=MIN((rain[j][i]-rb[i])/d*3600,20.f),la_=rr>.02f&&cl_[i]>0?(qc[j][k][i]>1e-5f?2.5e-4f:4e-5f)*sqrtf(rr)*rr/(rr+.3f):0;sk[j][k][i]*=expf(-la_*d);}} /* washed out by rain */
   if(nrad)S_ FI rmod[j][i]+=((rain[j][i]-rb[i])/d-rmod[j][i])*d/900;
   FK S_ FI{th[j][k][i]=T[k][i]/ex[k][i];}(void)rnd_;(void)qi;(void)pi_;(void)c;}
+/* The whole present state in one file about every minute (CKPT: its name), so that a run whose machine is restarted goes on from there (CKGO=1) and ends exactly the same. Not for the boxes inside the storm box */
+#include <omp.h>
+#include <unistd.h>
+#include <sys/stat.h>
+static float P_FADE=0,P_FTAU=1.5f;typedef struct{int magic,n,left,nx,ny;long fo,all,ncalm,ntame,smo;float cmx;double t0;}Ck;static double ckt_=0,cks_=0;
+static float cmx;static long ncalm,ntame;static long fsz(const char*f){struct stat q;return f&&!stat(f,&q)?(long)q.st_size:-1;}
+static int ckall(FILE*f,int rd_,int fb){A2*const a[]={&ps,&psp,&ps0,&Ts,&Tg1,&Tg2,&Tg3,&swe,&glw,&gsw,&rain,&snow,&T2,&Q2,&U10,&V10,&pblh,&cldc,&q2x,&t2x,&rmod,&dewm,&rwas,&Ip};A3*X[]={u,v,th,qv,qc,qr,qs,hr,smo?sk:0,fb?Iu:0,fb?Iv:0,fb?It:0,fb?Iq:0};
+  for(size_t q=0;q<sizeof a/sizeof*a;q++)if((rd_?fread(*a[q],sizeof(A2),1,f):fwrite(*a[q],sizeof(A2),1,f))!=1)return 0;
+  for(size_t q=0;q<sizeof X/sizeof*X;q++)if(X[q]&&(rd_?fread(X[q],sizeof(A3),1,f):fwrite(X[q],sizeof(A3),1,f))!=1)return 0;return 1;}
+static void cksave(const char*fn,Ck h){double t=omp_get_wtime();if(t-ckt_<MAX(45.,40*cks_))return;char b[700];snprintf(b,700,"%s.part",fn);FILE*f=fopen(b,"wb");if(!f)return;int ok=fwrite(&h,sizeof h,1,f)==1&&ckall(f,0,P_FADE>0);fflush(f);ok&=!ferror(f);if(ok)fdatasync(fileno(f));fclose(f);if(ok)rename(b,fn);else remove(b);ckt_=omp_get_wtime();cks_=ckt_-t;}
+static void prog(double a,double b){const char*f=getenv("PROGF");if(!f)return;char t[700];snprintf(t,700,"%s.part",f);FILE*q=fopen(t,"w");if(!q)return;fprintf(q,"%.0f %.0f %d\n",a,b,NX);fclose(q);rename(t,f);}
 /* ---- the global model's state on this grid ---- */
 static int NG,GNX,GNY,NT_;static float *gsh,*gT,gtimes[80];static float *Gz;static FILE*fin;static long gpos;
 static float cub(const float*a,float y,float x){int j=(int)y,i=(int)x;j=CLIP(j,1,GNY-3);i=CLIP(i,1,GNX-3);float t=y-j,s=x-i,w[4]={-t*(t-1)*(t-2)/6,(t+1)*(t-1)*(t-2)/2,-(t+1)*t*(t-2)/2,(t+1)*t*(t-1)/6},q[4]={-s*(s-1)*(s-2)/6,(s+1)*(s-1)*(s-2)/2,-(s+1)*s*(s-2)/2,(s+1)*s*(s-1)/6},o=0;for(int m=0;m<4;m++){float r=0;const float*b=a+(j-1+m)*GNX+i-1;for(int n=0;n<4;n++)r+=q[n]*b[n];o+=w[m]*r;}return o;}
@@ -467,7 +491,7 @@ PAR for(int j=0;j<NY;j++)FK FI{float e=MIN(MIN(i,NX-1-i),MIN(j,NY-1-j)),w=CLIP((
   for(int q=0;q<8;q++)free(b[q]);}
 static void incstat(void){float a[5]={0};for(int j=0;j<NY;j++)for(int i=0;i<NX;i++){a[4]=MAX(a[4],fabsf(Ip[j][i]));FK{a[0]=MAX(a[0],fabsf(Iu[j][k][i]));a[1]=MAX(a[1],fabsf(Iv[j][k][i]));a[2]=MAX(a[2],fabsf(It[j][k][i]));a[3]=MAX(a[3],fabsf(Iq[j][k][i]));}}printf(" largest change of one step: u %.2f v %.2f T %.2f q %.2f g/kg p %.1f Pa\n",a[0],a[1],a[2],a[3]*1e3,a[4]);}
 /* what the reports corrected in the last hour is mostly what the model gets wrong every hour: after they have been taken in, a part of that correction goes on, fading (FADE: share of its strength, FTAU: hours) */
-static float P_FADE=0,P_FTAU=1.5f;
+
 static void feedon(float f){PAR for(int j=1;j<NY-1;j++)for(int k=L-16;k<L;k++)for(int i=1;i<NX-1;i++){th[j][k][i]+=f*It[j][k][i];float q=qv[j][k][i]+f*Iq[j][k][i];qv[j][k][i]=MAX(q,.1f*qv[j][k][i]);u[j][k][i]+=f*.5f*(Iu[j][k][i]+Iu[j][k][i-1]);v[j][k][i]+=f*.5f*(Iv[j][k][i]+Iv[j-1][k][i]);}}
 static void feed(void){
 PAR for(int j=1;j<NY-1;j++)FK for(int i=1;i<NX-1;i++){th[j][k][i]+=It[j][k][i];float q=qv[j][k][i]+Iq[j][k][i];qv[j][k][i]=MAX(q,.1f*qv[j][k][i]);u[j][k][i]+=.5f*(Iu[j][k][i]+Iu[j][k][i-1]);v[j][k][i]+=.5f*(Iv[j][k][i]+Iv[j-1][k][i]);if(!k)ps[j][i]+=Ip[j][i];}}
@@ -478,7 +502,7 @@ static double tm_[8];static double cpu(void){struct timespec t;clock_gettime(CLO
 #define TM(k,x) {double t_=cpu();x;tm_[k]+=cpu()-t_;}
 /* ---- one step ---- */
 /* a storm squeezed into a single cell can rise faster than one layer per step and break the run. There the column shares its warmth and wind with its neighbours */
-static float cmx;static long ncalm,ntame;
+
 /* In steep valleys on calm cold nights a single cell can run away from its neighbours, tens of degrees within hours, until the run breaks. In the lowest layers what a cell differs from the mean of
    its four neighbours beyond 15 K is evened out, and the air near the ground is at most 40 K colder (potential temperature) than about half a kilometre above */
 static void tame(void){long n=0;static float (*o)[NX];if(!o)o=al(G2*4);for(int k=L-1;k>=L-12;k--){
@@ -602,13 +626,14 @@ static void keepfed(const char*fn,int ns){A3*X[]={u,v,th,qv};float*b=al(4*sizeof
 static void state_at(double t){float w=CLIP((t-gtimes[b0])/(gtimes[b0+1]-gtimes[b0]),0.,1.);PAR for(int j=0;j<NY;j++){FK for(int i=0;i<NX;i++){u[j][k][i]=(1-w)*Bu[0][j][k][i]+w*Bu[1][j][k][i];v[j][k][i]=(1-w)*Bv[0][j][k][i]+w*Bv[1][j][k][i];th[j][k][i]=(1-w)*Bt[0][j][k][i]+w*Bt[1][j][k][i];qv[j][k][i]=(1-w)*Bq[0][j][k][i]+w*Bq[1][j][k][i];}for(int i=0;i<NX;i++)ps[j][i]=(1-w)*Bp[0][j][i]+w*Bp[1][j][i];}}
 int main(int ac,char**av){if(ac==2&&!strcmp(av[1],"rad")){radtest();return 0;}if(ac<3)return 1;
 #define EV(n,x) if(getenv(n))x=atof(getenv(n));
-  EV("ENTR",P_ENT)EV("SHD",P_SHD)EV("ECC",P_ECC)EV("SKIN",P_SKIN)EV("CZIL",P_CZIL)EV("PEAK",P_PEAK)EV("RN",P_RN)EV("SOIL",P_SOIL)EV("SOILN",P_SOILN)EV("SOILV",P_SOILV)EV("RD",P_RD)EV("DORM",P_DORM)EV("PSI",P_PSI)EV("SNC",P_SNC)EV("FADE",P_FADE)EV("FTAU",P_FTAU)EV("QH",P_QH)EV("PSQ",P_PSQ)EV("BIO",P_BIO)EV("SCR",P_SCR)EV("LAG",P_LAG)EV("QST",P_QST)EV("LGT",P_LGT)EV("LWC",P_LWC)EV("TAIL",P_TAIL)EV("LAM",P_LAM)EV("AUT",P_AUT)EV("RS",P_RS)EV("CU",P_CU)EV("LT",P_LT)EV("LP",P_LP)EV("RADW",P_RAD)EV("VIRGA",P_VIR)EV("SLOT",P_SLOT)EV("EVA",P_EVA)EV("EVR",P_EVR)EV("BAL",P_BAL)EV("COL",P_COL)EV("BERR",P_BERR)EV("GEO",P_GEO)EV("LOWT",P_LOWT)EV("HEAT",P_HEAT)EV("WET",P_WET)EV("DEW",P_DEW)EV("WDAY",P_WDAY)EV("DBGT",dbgt)EV("RADTAIL",rtail)EV("COLS",cstr)EV("COLOFF",coff)EV("DUMP0",dmp0)
+  EV("ENTR",P_ENT)EV("SHD",P_SHD)EV("ECC",P_ECC)EV("SKIN",P_SKIN)EV("CZIL",P_CZIL)EV("PEAK",P_PEAK)EV("RN",P_RN)EV("SOIL",P_SOIL)EV("SOILN",P_SOILN)EV("SOILV",P_SOILV)EV("RD",P_RD)EV("DORM",P_DORM)EV("PSI",P_PSI)EV("SNC",P_SNC)EV("FADE",P_FADE)EV("FTAU",P_FTAU)EV("QH",P_QH)EV("PSQ",P_PSQ)EV("BIO",P_BIO)EV("SCR",P_SCR)EV("LAG",P_LAG)EV("QST",P_QST)EV("LGT",P_LGT)EV("LWC",P_LWC)EV("TAIL",P_TAIL)EV("LAM",P_LAM)EV("AUT",P_AUT)EV("RS",P_RS)EV("CU",P_CU)EV("LT",P_LT)EV("LP",P_LP)EV("RADW",P_RAD)EV("VIRGA",P_VIR)EV("SLOT",P_SLOT)EV("EVA",P_EVA)EV("EVR",P_EVR)EV("BAL",P_BAL)EV("COL",P_COL)EV("BERR",P_BERR)EV("GEO",P_GEO)EV("LOWT",P_LOWT)EV("HEAT",P_HEAT)EV("WET",P_WET)EV("DEW",P_DEW)EV("WDAY",P_WDAY)EV("DBGT",dbgt)EV("RADTAIL",rtail)EV("COLS",cstr)EV("COLOFF",coff)EV("DUMP0",dmp0)EV("CLW",P_CLW)EV("CLT",P_CLT)EV("CLN",P_CLN)EV("CLH",P_CLH)
   for(int j=0;j<NY;j++)for(int i=0;i<NX;i++){dewm[j][i]=-1;t2x[j][i]=-999;}
-  fin=fopen(av[1],"rb");fo=fopen(av[2],"wb");if(!fin||!fo)return 1;float hd[16];rd(hd,16);if((int)hd[0]!=NX||(int)hd[1]!=NY||(int)hd[2]!=L){fprintf(stderr,"grid does not match\n");return 1;}
+  fin=fopen(av[1],"rb");fo=fopen(av[2],getenv("CKGO")?"r+b":"wb");if(!fin||!fo)return 1;float hd[16];rd(hd,16);if((int)hd[0]!=NX||(int)hd[1]!=NY||(int)hd[2]!=L){fprintf(stderr,"grid does not match\n");return 1;}
   NG=hd[3];GNX=hd[4];GNY=hd[5];NT_=hd[6];double hs=hd[7],he=hd[8],utc0=hd[9],doy0=hd[10];dt=hd[11];DX=hd[12];nob=hd[13];nbo=hd[14];float feedh=hd[15];nsub=2*(int)ceil(dt/(DX/9656*15)/2-1e-3);nsub=MAX(nsub,4);n0sub=MAX((int)ceil(nsub/3.-1e-3),2);float cf[4];rd(cf,4);C0=cf[0];C1=cf[1];C2=cf[2];C3=cf[3];rd(A,L+1);rd(B,L+1);gsh=al((NG+1)*4);rd(gsh,NG+1);rd(gtimes,NT_);Gz=al((size_t)GNX*GNY*4);rd(Gz,GNX*GNY);
   float*F2[]={mm[0],fc[0],zs[0],land[0],z0m[0],veg[0],sd[0],sa[0],lat[0],lon[0],sst[0],ice[0],swe[0],tdeep[0],Tg1[0],wet[0],gj[0],gi[0]};for(int q=0;q<18;q++)rd(F2[q],G2);
   ob=al((nob+1)*sizeof(Ob));rd(ob,nob*10);bo=al((nbo+1)*sizeof(Bal));rd(bo,nbo*68);gpos=ftell(fin);
   if(getenv("RADAR")){FILE*q=fopen(getenv("RADAR"),"rb");float n=0;if(q){if(fread(&n,4,1,q)==1&&n<0&&n>-60){int k=-n;slot_=malloc(12*k);rad_=al((size_t)5*k*G2*4);if(slot_&&fread(slot_,12,k,q)==k&&fread(rad_,4,(size_t)5*k*G2,q)==(size_t)5*k*G2)nrad=nslot=k;}else if(n>0&&n<13){rad_=al((size_t)n*G2*4);if(fread(rad_,4,(size_t)n*G2,q)==(size_t)n*G2)nrad=n;}fclose(q);}printf("radar hours %d\n",nrad);}
+  if(getenv("CLD")){FILE*q=fopen(getenv("CLD"),"rb");float n=0;if(q){if(fread(&n,4,1,q)==1&&n>0&&n<40){int k=n;clh=malloc(4*k);clc=al((size_t)k*G2*4);clp=al((size_t)k*G2*4);clt=al((size_t)k*G2*4);cle=al((size_t)k*G2*4);if(fread(clh,4,k,q)==k&&fread(clc,4,(size_t)k*G2,q)==(size_t)k*G2&&fread(clp,4,(size_t)k*G2,q)==(size_t)k*G2&&fread(clt,4,(size_t)k*G2,q)==(size_t)k*G2&&fread(cle,4,(size_t)k*G2,q)==(size_t)k*G2)ncl=k;}fclose(q);}printf("hours with cloud of the satellites %d\n",ncl);}
   if(getenv("CURU")){FILE*q=fopen(getenv("CURU"),"rb");if(q){cx=al(G2*4);cy=al(G2*4);cur=fread(cx,4,G2,q)==G2&&fread(cy,4,G2,q)==G2;fclose(q);}printf("currents %d\n",cur);}
   float smh=99;if(getenv("SMOKE")){FILE*q=fopen(getenv("SMOKE"),"rb");if(q){src_=al(G2*4);frp=al(G2*4);if(fread(&smh,4,1,q)==1&&fread(src_,4,G2,q)==G2&&fread(frp,4,G2,q)==G2){smo=1;if(smh<90){AL(smi);if(fread(smi,4,(size_t)G2*L,q)!=(size_t)G2*L)smh=99;}}fclose(q);}printf("smoke %d, old smoke from hour %.0f\n",smo,smh);}
   if(smo&&getenv("SMB")){FILE*q=fopen(getenv("SMB"),"rb");float n=0;if(q){if(fread(&n,4,1,q)==1&&n>0&&n<40&&fread(smbt,4,n,q)==(size_t)n){size_t m=(size_t)n*(L/2)*(NY/8)*(NX/8);smb=al(m*4);if(fread(smb,4,m,q)==m)nsmb=n;}fclose(q);}printf("smoke at the edge: %d maps\n",nsmb);}
@@ -627,7 +652,9 @@ int main(int ac,char**av){if(ac==2&&!strcmp(av[1],"rad")){radtest();return 0;}if
    /* SAVE: hour=file,hour=file */
   if(getenv("FILL")){ /* no run: only the columns of the global maps on this grid */for(int h=(int)hs;h<=(int)he;h++)if(((h+coff)%3+3)%3==0){bounds(h);state_at(h);FI for(int j=0;j<NY;j++){float P=ps[j][i];T2[j][i]=th[j][L-1][i]*powf(P*1e-5f,KAP);Q2[j][i]=qv[j][L-1][i];U10[j][i]=.7f*u[j][L-1][i];V10[j][i]=.7f*v[j][L-1][i];}columns(av[3]);}printf("OK\n");return 0;}
   int n1=(int)((he-hs)*3600/dt+.5),per=(int)(3600/dt+.5),nf=(int)(feedh*3600/dt+.5),left=0;
-  for(int n=0;n<=n1;n++){tnow=hs+n*dt/3600;hourUTC=fmod(utc0+tnow+2400,24);doy=doy0+tnow/24;bounds(tnow);if(nrad)radtime();
+  const char*ck_=getenv("CKPT");int n0_=0;if(ck_&&getenv("CKGO")){FILE*f=fopen(ck_,"rb");Ck h;if(!f||fread(&h,sizeof h,1,f)!=1||h.magic!=20270101||h.nx!=NX||h.ny!=NY||fabs(h.t0-hs)>1e-6||!ckall(f,1,P_FADE>0)){fprintf(stderr,"the kept state could not be read\n");return 7;}fclose(f);
+    n0_=h.n;left=h.left;cmx=h.cmx;ncalm=h.ncalm;ntame=h.ntame;b0=-1;fflush(fo);if(ftruncate(fileno(fo),h.fo)||fseek(fo,h.fo,SEEK_SET))return 7;if(ac>3&&h.all>=0&&truncate(av[3],h.all))return 7;if(getenv("SMC")&&h.smo>=0&&truncate(getenv("SMC"),h.smo))return 7;if(smh<90&&smh<=hs+n0_*dt/3600)smh=99;printf("goes on from hour %+.0f\n",hs+n0_*dt/3600);fflush(stdout);}
+  for(int n=n0_;n<=n1;n++){tnow=hs+n*dt/3600;if(n%per==0){prog(tnow,he);if(ck_&&n>n0_&&n<n1&&(tnow>.5||hs>0)&&!left){Ck h={20270101,n,left,NX,NY,ftell(fo),ac>3?fsz(av[3]):-1,ncalm,ntame,fsz(getenv("SMC")),cmx,hs};cksave(ck_,h);}}hourUTC=fmod(utc0+tnow+2400,24);doy=doy0+tnow/24;bounds(tnow);if(nrad)radtime();
     if(n%per==0&&smo){int h=(int)floor(tnow+.5);if(smh<90&&(h==(int)smh||(n==0&&smh<=h))){memcpy(sk,smi,sizeof(A3));smh=99;}if(ac>3&&(h==0||h==6)&&getenv("SMOUT")){FILE*q=fopen(getenv("SMOUT"),h?"ab":"wb");static float o[L/2][NY/2][NX/2];memset(o,0,sizeof o);for(int k=0;k<L;k++)for(int y=0;y<NY;y++)for(int x=0;x<NX;x++)o[k/2][y/2][x/2]+=.125f*sk[y][k][x];if(q){fwrite(o,sizeof o,1,q);fclose(q);}}}
     if(n%per==0&&getenv("INIT")&&fabs(tnow-inh)<.01)printf("kept state at %+.0f h: %s\n",tnow,keepload(getenv("INIT"))?"read":"NOT READ");
     if(n%per==0&&getenv("SAVE")){char b[1500],*q;strncpy(b,getenv("SAVE"),1499);b[1499]=0;for(q=strtok(b,",");q;q=strtok(0,",")){char*e=strchr(q,'=');if(e&&fabs(tnow-atof(q))<.01)keepsave(e+1);}}

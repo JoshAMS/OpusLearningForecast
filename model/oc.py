@@ -75,7 +75,7 @@ def guided(cmd,env,out,guide,gh,done=-1): # runs the model and answers each of i
             with open(g+'.tmp','wb') as q:q.write(b)
         os.replace(g+'.tmp',g);i=b=None
     o,e=p.communicate();return subprocess.CompletedProcess(cmd,p.returncode,o,e)
-def tough(cmd,env,out,guide=None,gh=0,saveh=12): # a long run that is stopped from outside (memory full) goes on from its last kept state, twice at most, the second time without guidance. The result is the same as without the stop (tested to the last bit)
+def tough(cmd,env,out,guide=None,gh=0,saveh=3): # a long run that is stopped from outside (memory full) goes on from its last kept state, twice at most, the second time without guidance. The result is the same as without the stop (tested to the last bit)
     import glob,gc,struct,time;sv=W+'sv_%s.bin'%out;done=-1;env={**env,'SAVEF':sv,'SAVEH':str(saveh)}
     pics=sorted(glob.glob(W+'%s_[0-9][0-9][0-9].bin'%out));on=False
     if os.environ.get('GOON_AFTER') and os.path.exists(sv): # the whole machine was restarted: all.py was started again in the same folder, the start was worked out once more, and the run goes on from its last kept state (1 Jan 2027: a run was lost at day 4)
