@@ -75,11 +75,17 @@ def guided(cmd,env,out,guide,gh,done=-1): # runs the model and answers each of i
             with open(g+'.tmp','wb') as q:q.write(b)
         os.replace(g+'.tmp',g);i=b=None
     o,e=p.communicate();return subprocess.CompletedProcess(cmd,p.returncode,o,e)
-def tough(cmd,env,out,guide=None,gh=0,saveh=24): # a long run that is stopped from outside (memory full) goes on from its last kept state, twice at most, the second time without guidance. The result is the same as without the stop (tested to the last bit)
+def tough(cmd,env,out,guide=None,gh=0,saveh=12): # a long run that is stopped from outside (memory full) goes on from its last kept state, twice at most, the second time without guidance. The result is the same as without the stop (tested to the last bit)
     import glob,gc,struct,time;sv=W+'sv_%s.bin'%out;done=-1;env={**env,'SAVEF':sv,'SAVEH':str(saveh)}
-    for f in glob.glob(W+'gi_%s_*'%out)+glob.glob(sv+'*')+glob.glob(W+'%s_[0-9][0-9][0-9].bin'%out):os.remove(f)
+    pics=sorted(glob.glob(W+'%s_[0-9][0-9][0-9].bin'%out));on=False
+    if os.environ.get('GOON_AFTER') and os.path.exists(sv): # the whole machine was restarted: all.py was started again in the same folder, the start was worked out once more, and the run goes on from its last kept state (1 Jan 2027: a run was lost at day 4)
+        done=struct.unpack('i',open(sv,'rb').read(4))[0]*float(cmd[6])/60-float(env.get('OFF',0) or 0);h_=lambda f:int(f[-7:-4]);ev=int(cmd[5]);have={h_(f) for f in pics if os.path.getsize(f)==max(map(os.path.getsize,pics))};on=done>0 and all(h in have for h in range(ev,int(done)+1,ev))
+        if on:env['RESUME']=sv;[os.remove(f) for f in pics if h_(f)>done];print('NOTE the machine was restarted: the run goes on from forecast hour %.0f'%done,flush=True)
+        else:done=-1
+    for f in glob.glob(W+'gi_%s_*'%out)+([] if on else glob.glob(sv+'*')+pics):os.remove(f)
     for k in range(3):
         r=guided(cmd,env,out,guide,gh,done) if guide else subprocess.run(cmd,capture_output=True,text=True,env=env)
+        if r.returncode==7 and on:on=False;done=-1;env.pop('RESUME',None);print('NOTE the kept state could not be read, the run starts anew',flush=True);continue
         if r.returncode>=0 or k==2 or not os.path.exists(sv):break
         done=struct.unpack('i',open(sv,'rb').read(4))[0]*float(cmd[6])/60-float(env.get('OFF',0) or 0);guide=guide if k==0 else None;env['RESUME']=sv
         print('NOTE the run was stopped (code %d), most likely the memory was full; it goes on from forecast hour %.0f%s'%(r.returncode,done,'' if guide or gh<=done else ', without guidance'),flush=True)

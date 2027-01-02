@@ -2,6 +2,12 @@
 world: reports, the start, seven days at 16 miles, the check of earlier runs, the search for causes. us: the forecast of the US for five days, the hurricane boxes, and the two weeks (long: these alone, on a machine of their own, as it was until 30 Dec 2026). alaska: the 6-mile model of Alaska, 45 minutes before the others."""
 import subprocess,sys,os,json,time,datetime as dt
 PART=os.environ.setdefault('PART','world');os.environ.setdefault('PYTHONUNBUFFERED','1');W=os.path.dirname(os.path.abspath(__file__))+'/';t=time.time();P=lambda f,*a:[sys.executable,'-W','ignore',W+f,*a];print('part:',PART,flush=True)
+try: # was this run already under way in this folder when the machine was restarted? Then it goes on as the same run: same hour, same reports, the big run from its last kept state
+    import re;A_=W+'alive.json';o=json.load(open(A_)) if os.path.exists(A_) else None
+    if o and o['part']==PART and time.time()-o['t']<3.3*3600 and o['n']<2:t=o['t'];o['n']+=1;os.environ.update(GOON_AFTER='1',NOWLIVE=o['now']);print('NOTE started again after a restart of the machine: goes on as the run of',o['now'],flush=True)
+    else:o={'part':PART,'t':t,'n':0,'now':os.environ.get('NOWLIVE') or dt.datetime.fromtimestamp(t,dt.timezone.utc).strftime('%Y%m%d%H%M')}
+    json.dump(o,open(A_,'w'))
+except Exception as e:print('NOTE restart',repr(e)[:160],flush=True)
 try: # room for the big run: the machine has 8 GB, and the run needs most of it
     if 'Swap:              0' in subprocess.run(['free','-m'],capture_output=True,text=True).stdout:print(subprocess.run('fallocate -l 3G /swapf && chmod 600 /swapf && mkswap /swapf >/dev/null && swapon /swapf && echo OK swap',shell=True,capture_output=True,text=True).stdout.strip())
 except Exception as e:print('NOTE swap',repr(e)[:100])
