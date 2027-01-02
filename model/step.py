@@ -387,6 +387,10 @@ def thin(R,full,days,per): # which runs to let go: all of the last 'full' days s
         if a<=full-.02 or a<days and b not in have:kept.append(x)
         if a>full-.02:have.setdefault(b,1)
     return [x for x in R if x not in kept],[x for x in R if x in kept]
+def asfile(r,pre,part): # a finished run that is only looked back at: one file beside the page instead of pieces in its database, which holds 100 MB at most and was 90 % full on 1 Jan 2027. r: its entry in the list, pre: name, part: the pieces -> the entry for publish_files
+    t=''.join(json.load(open(W+'out/'+part%i))['s'] for i in range(r['parts']));json.loads(t);os.makedirs(W+'out/old',exist_ok=True);n='old/%s_%s.json'%(pre,r['id']);open(W+'out/'+n,'w').write(t);r['f']=1;return {'as':n,'path':W+'out/'+n}
+def letgo(gone,pre,db): # runs that are too old: -> files to take away, records to delete
+    return ['old/%s_%s.json'%(pre,x['id']) for x in gone if x.get('f')],[{'op':'delete','path':'arch/%s%s_%d'%(db,x['id'],i),'ifVersion':1} for x in gone if not x.get('f') for i in range(x['parts'])]
 def writes(f,g=None,x3=None): # f: saved answer of db_list on the collection "core". Prints the files argument for db_write_files.
     V={}
     if f!='none':
@@ -400,8 +404,8 @@ def writes(f,g=None,x3=None): # f: saved answer of db_list on the collection "co
     e=lambda path,file:{'op':'set','path':'core/'+path,'file_path':W+'out/'+file,**({'ifVersion':V[path]['version']} if path in V else {})}
     L=[e('%s%d'%(slot,i),'part%d.json'%i) for i in range(m['parts'])];C=[L[i:i+4] for i in range(0,len(L),4)];end=[e('meta','meta_%s.json'%slot)];old=[]
     if os.path.exists(W+'out/arch.json'): # the finished forecast of this run, for the list of older runs: a week of them is kept
-        r={**json.load(open(W+'out/arch.json')),'done':m['done']};R=[x for x in ((V.get('runs') or {}).get('data') or {}).get('runs',[]) if x['id']!=r['id']]+[r];R.sort(key=lambda x:x['made']);gone,R=thin(R,3,7,1)
-        Q=[{'op':'set','path':'arch/%s_%d'%(r['id'],i),'file_path':W+'out/arch%d.json'%i} for i in range(r['parts'])];C+=[Q[i:i+3] for i in range(0,len(Q),3)];json.dump({'runs':R},open(W+'out/runs_%s.json'%slot,'w'));end.append(e('runs','runs_%s.json'%slot));old=[{'op':'delete','path':'arch/%s_%d'%(x['id'],i),'ifVersion':1} for x in gone[:6] for i in range(x['parts'])]
+        r={**json.load(open(W+'out/arch.json')),'done':m['done']};R=[x for x in ((V.get('runs') or {}).get('data') or {}).get('runs',[]) if x['id']!=r['id']]+[r];R.sort(key=lambda x:x['made']);gone,R=thin(R,3,7,1);PF=[] if os.environ.get('NOFILES') else [asfile(r,'run','arch%d.json')]
+        Q=[{'op':'set','path':'arch/%s_%d'%(r['id'],i),'file_path':W+'out/arch%d.json'%i} for i in range(0 if PF else r['parts'])];C+=[Q[i:i+3] for i in range(0,len(Q),3)];json.dump({'runs':R},open(W+'out/runs_%s.json'%slot,'w'));end.append(e('runs','runs_%s.json'%slot));rm_,old=letgo(gone[:6],'run','');print('PAGE FILES files: %s remove: %s'%(json.dumps(PF),json.dumps(rm_))) if PF or rm_ else None
         json.dump({'runs':gone[6:]+R},open(W+'out/runs_%s.json'%slot,'w'))
     if os.path.exists(W+'out/score.json'):end.append(e('score','score.json'))
     if os.path.exists(W+'out/seen.json'): # what really happened, every 12 hours, to look back at the two-week forecasts
@@ -519,7 +523,7 @@ def longwrites(f): # the two weeks, saved after the rest. f: saved answer of db_
     for i in range(0,len(X),4):print('CALL',i//4+1,json.dumps(X[i:i+4]))
     end=[e('long','longmeta_%s.json'%sl)];old=[]
     if os.path.exists(W+'out/longkeep.json'):
-        r=json.load(open(W+'out/longkeep.json'));I={'runs':[],'seen':[],**((V.get('lruns') or {}).get('data') or {})};R=[x for x in I['runs'] if x['id']!=r['id']]+[r];gone,I['runs']=thin(R,4/6,9,1);json.dump(I,open(W+'out/lruns_%s.json'%sl,'w'));K=[{'op':'set','path':'arch/L%s_%d'%(r['id'],i),'file_path':W+'out/longkeep%d.json'%i} for i in range(r['parts'])];[print('CALL',10+i//4,json.dumps(K[i:i+4])) for i in range(0,len(K),4)];end.append(e('lruns','lruns_%s.json'%sl));old=[{'op':'delete','path':'arch/L%s_%d'%(x['id'],i),'ifVersion':1} for x in gone for i in range(x['parts'])]
+        r=json.load(open(W+'out/longkeep.json'));I={'runs':[],'seen':[],**((V.get('lruns') or {}).get('data') or {})};R=[x for x in I['runs'] if x['id']!=r['id']]+[r];gone,I['runs']=thin(R,4/6,9,1);PF=[] if os.environ.get('NOFILES') else [asfile(r,'L','longkeep%d.json')];json.dump(I,open(W+'out/lruns_%s.json'%sl,'w'));K=[{'op':'set','path':'arch/L%s_%d'%(r['id'],i),'file_path':W+'out/longkeep%d.json'%i} for i in range(0 if PF else r['parts'])];[print('CALL',10+i//4,json.dumps(K[i:i+4])) for i in range(0,len(K),4)];end.append(e('lruns','lruns_%s.json'%sl));rm_,old=letgo(gone,'L','L');print('PAGE FILES files: %s remove: %s'%(json.dumps(PF),json.dumps(rm_))) if PF or rm_ else None
     print('LAST CALL',json.dumps(end))
     if old:print('THEN, with db_write, ops:',json.dumps(old))
 in_=lambda:dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ') # when a run is in: the page tells from it how long runs take

@@ -45,14 +45,13 @@ def rarch(names,rd): # the list of all Rapid runs whose maps are still here, for
 def prune(names,rd): # files of runs that the lists no longer name. rd: reads one record
     ok=set();L=lambda p,k:(rd('data/'+p+'.json') or {}).get(k) or []
     R,LR,S,U=L('core/runs','runs'),L('core/lruns','runs'),L('core/lruns','seen'),L('us/uruns','runs');sn=rd('data/us/snd.json') or {}
-    if R:ok|={'data/arch/%s_%d.json'%(r['id'],i) for r in R for i in range(r['parts'])}
-    if LR:ok|={'data/arch/L%s_%d.json'%(r['id'],i) for r in LR for i in range(r['parts'])}
+    for X,a,b in((R,'','old/run_%s.json'),(LR,'L','old/L_%s.json')):ok|={n for r in X for n in ([b%r['id']] if r.get('f') else ['data/arch/%s%s_%d.json'%(a,r['id'],i) for i in range(r['parts'])])} # a run that is only looked back at is one file beside the page (f), older ones lie in pieces
     ok|={'data/arch/S'+v[:13].translate(str.maketrans('','','-T'))+'.json' for v in S};ok|={'old/us_%s.json'%u['id'] for u in U}|{'old/r_%s.json'%u['id'] for u in U if u.get('r')}
     A=L('us/ak','runs');ok|={'old/ak_%s.json'%x['id'] for x in A}
     for q in(sn,sn.get('prev') or {}):ok|={'data/arch/P%s_%d.json'%(q['id'],i) for i in range(q['hours'])} if q.get('id') else set()
     ok|={'data/arch/%s_%d.json'%(h['id'],i) for a in'wme' for q in('','2') for h in L('us/rmeta%s_%s'%(q,a),'hist') for i in range(h['parts'])} # Rapid's runs of the last hours
     ok|={n for n in names if re.match(r'data/arch/R[wme]2?_\d{9,11}_\d+\.json$',n) and young(n)}
-    have=lambda n:n not in ok and bool(L('us/rmeta'+('2' if n[12:13]=='2' else '')+'_'+n[11:12],'hist')) if n.startswith('data/arch/R') else R if re.match(r'data/arch/\d',n) else LR if n.startswith('data/arch/L') else S if n.startswith('data/arch/S') else sn if n.startswith('data/arch/P') else A if n.startswith('old/ak_') else U
+    have=lambda n:n not in ok and bool(L('us/rmeta'+('2' if n[12:13]=='2' else '')+'_'+n[11:12],'hist')) if n.startswith('data/arch/R') else R if re.match(r'data/arch/\d',n) else LR if n.startswith('data/arch/L') else S if n.startswith('data/arch/S') else sn if n.startswith('data/arch/P') else A if n.startswith('old/ak_') else R if n.startswith('old/run_') else LR if n.startswith('old/L_') else U
     return [n for n in names if re.match(r'(data/arch/|old/)',n) and n not in ok and have(n)]
 def readme(rd,names,rap):
     E=lambda s:(dt.datetime.strptime(s[:19],'%Y-%m-%dT%H:%M:%S')).replace(tzinfo=dt.timezone.utc)
@@ -63,7 +62,7 @@ def readme(rd,names,rap):
     R=(rd('data/core/runs.json') or {}).get('runs') or [];L={r['id'] for r in (rd('data/core/lruns.json') or {}).get('runs') or []};U=(rd('data/us/uruns.json') or {}).get('runs') or [];near=lambda r,X:next((x for x in X if abs((E(x['made'])-E(r['made'])).total_seconds())<900),None);LR=(rd('data/core/lruns.json') or {}).get('runs') or []
     T=['# OLF runs','','The forecasts of OpusLearningForecast, saved by the runs themselves. The newest long run was made **%s**%s.'%(n(max(r['made'] for r in R)) if R else '?','; OLF-Rapid last ran for **%s**'%n(max(rap)) if rap else ''),'','To see them as maps, open `index.html` of this branch through a web server (GitHub Pages, or `python3 -m http.server` in a downloaded copy), then choose a run above the map.','','| Run made | Five days, world | US maps in detail | Two weeks |','|---|---|---|---|']
     for r in sorted(R,key=lambda r:r['made'],reverse=True):
-        u,l=near(r,U),near(r,LR);T.append('| %s | [files](data/arch/%s_0.json) | %s | %s |'%(n(r['made']),r['id'],('[6 miles](old/us_%s.json)'%u['id']+(', [3 miles](old/r_%s.json)'%u['id'] if u.get('r') else '')) if u else '',('[files](data/arch/L%s_0.json)'%l['id']) if l else ''))
+        u,l=near(r,U),near(r,LR);T.append('| %s | [files](%s) | %s | %s |'%(n(r['made']),('old/run_%s.json' if r.get('f') else 'data/arch/%s_0.json')%r['id'],('[6 miles](old/us_%s.json)'%u['id']+(', [3 miles](old/r_%s.json)'%u['id'] if u.get('r') else '')) if u else '',('[files](%s)'%(('old/L_%s.json' if l.get('f') else 'data/arch/L%s_0.json')%l['id'])) if l else ''))
     return '\n'.join(T+['','Runs that are deleted from the page are deleted here too, only the maps of OLF-Rapid stay longer here: every run for 3 days, listed in `data/us/rarch.json`. This branch always holds one commit with everything that is kept; the code is on the branch `main`.',''])
 def send(sets,rm=(),what='',tries=8,models=None,daily=None): # sets: {name there: file here}
     start()
