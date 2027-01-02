@@ -31,7 +31,7 @@ def git(*a,inp=None,t=600,env=None):
         if i<2:time.sleep(3)
     if r.returncode:raise RuntimeError('git %s: %s'%(a[0],r.stderr.strip()[-300:]))
     return r.stdout.strip()
-RDAYS=3 # OLF-Rapid's maps stay here this long, the hourly runs and the 48-hour ones; on the page of the artifact only the last twelve hours, there is no room for more
+RDAYS=3 # OLF-Rapid's maps stay here this long (also when the page drops them: until 2 Jan 2027 they were deleted here at the same moment), the hourly runs and the 48-hour ones; on the page of the artifact only the last twelve hours, there is no room for more
 young=lambda i:time.time()-int(re.search(r'_(\d{9,11})',i)[1])<RDAYS*86400
 def rarch(names,rd): # the list of all Rapid runs whose maps are still here, for the page on GitHub: {strip: runs}
     old=rd('data/us/rarch.json') or {};S=set(names);o={}
@@ -83,7 +83,7 @@ def send(sets,rm=(),what='',tries=8,models=None,daily=None): # sets: {name there
         shas=git('hash-object','-w','--no-filters','--stdin-paths',inp='\n'.join(os.path.abspath(f) for f in S.values())+'\n').split() if S else []
         git('update-index','--add','--index-info',inp=''.join('100644 %s\t%s\n'%(h,n) for n,h in zip(S,shas)),env=ix) if S else None
         gone=lambda L:git('update-index','--force-remove','--stdin',inp='\n'.join(L)+'\n',env=ix) if L else None;ls=lambda:git('ls-files',env=ix).split('\n')
-        names=ls();dead=set(rm)&set(names)-set(S);dead|=set(prune([n for n in names if n not in dead],rd));gone(sorted(dead));names=[n for n in names if n not in dead]
+        names=ls();dead={n for n in set(rm)&set(names)-set(S) if not(re.match(r'data/arch/R[wme]2?_\d{9,11}_\d+\.json$',n) and young(n))};dead|=set(prune([n for n in names if n not in dead],rd));gone(sorted(dead));names=[n for n in names if n not in dead]
         xr=json.dumps(rarch(names,rd),separators=(',',':'));names=sorted({*names,'data/us/rarch.json'});I={}
         for n in names:
             m=re.match(r'data/(\w+)/(\w+)\.json$',n)
