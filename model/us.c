@@ -323,7 +323,7 @@ static void physrow(int j,float d,int cu){
 #include <sys/stat.h>
 static float P_FADE=0,P_FTAU=1.5f;typedef struct{int magic,n,left,nx,ny;long fo,all,ncalm,ntame,smo;float cmx;double t0;}Ck;static double ckt_=0,cks_=0;
 static float cmx;static long ncalm,ntame;static long fsz(const char*f){struct stat q;return f&&!stat(f,&q)?(long)q.st_size:-1;}
-static int ckall(FILE*f,int rd_,int fb){A2*const a[]={&ps,&psp,&ps0,&Ts,&Tg1,&Tg2,&Tg3,&swe,&glw,&gsw,&rain,&snow,&T2,&Q2,&U10,&V10,&pblh,&cldc,&q2x,&t2x,&rmod,&dewm,&rwas,&Ip};A3*X[]={u,v,th,qv,qc,qr,qs,hr,smo?sk:0,fb?Iu:0,fb?Iv:0,fb?It:0,fb?Iq:0};
+static int ckall(FILE*f,int rd_,int fb){A2*const a[]={&ps,&psp,&ps0,&Ts,&Tg1,&Tg2,&Tg3,&swe,&glw,&gsw,&rain,&snow,&T2,&Q2,&U10,&V10,&pblh,&cldc,&q2x,&t2x,&rmod,&dewm,&rwas,&Ip};A3*X[]={u,v,th,qv,qc,qr,qs,hr,smo?sk:0,M,Dv,fb?Iu:0,fb?Iv:0,fb?It:0,fb?Iq:0};
   for(size_t q=0;q<sizeof a/sizeof*a;q++)if((rd_?fread(*a[q],sizeof(A2),1,f):fwrite(*a[q],sizeof(A2),1,f))!=1)return 0;
   for(size_t q=0;q<sizeof X/sizeof*X;q++)if(X[q]&&(rd_?fread(X[q],sizeof(A3),1,f):fwrite(X[q],sizeof(A3),1,f))!=1)return 0;return 1;}
 static void cksave(const char*fn,Ck h){double t=omp_get_wtime();if(t-ckt_<MAX(45.,40*cks_))return;char b[700];snprintf(b,700,"%s.part",fn);FILE*f=fopen(b,"wb");if(!f)return;int ok=fwrite(&h,sizeof h,1,f)==1&&ckall(f,0,P_FADE>0);fflush(f);ok&=!ferror(f);if(ok)fdatasync(fileno(f));fclose(f);if(ok)rename(b,fn);else remove(b);ckt_=omp_get_wtime();cks_=ckt_-t;}
